@@ -113,11 +113,11 @@ export function downloadPlanAsPng(
 
   ctx.fillStyle = '#0f172a';
   ctx.font = '700 28px system-ui, -apple-system, sans-serif';
-  let y = wrapText(ctx, plan.todaySummary.headline, 88, 276, 904, 36, 2);
+  const y = wrapText(ctx, plan.todaySummary.headline, 88, 276, 904, 36, 2);
 
   ctx.fillStyle = '#334155';
   ctx.font = '400 21px system-ui, -apple-system, sans-serif';
-  y = wrapText(ctx, plan.todaySummary.verdict, 88, y + 12, 904, 30, 3);
+  wrapText(ctx, plan.todaySummary.verdict, 88, y + 12, 904, 30, 3);
 
   ctx.fillStyle = '#0f766e';
   ctx.font = '600 19px system-ui, -apple-system, sans-serif';

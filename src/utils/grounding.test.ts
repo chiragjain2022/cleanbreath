@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, expect, it } from 'vitest';
 import {
   cleanGroundedProse,
   extractGroundingSources,
@@ -8,60 +7,62 @@ import {
   parseGroundedLocalContext,
 } from './grounding';
 
-test('isSafeHttpUrl accepts http/https and rejects javascript/data schemes', () => {
-  assert.equal(isSafeHttpUrl('https://cpcb.nic.in/air-quality'), true);
-  assert.equal(isSafeHttpUrl('http://caqm.nic.in/orders'), true);
-  assert.equal(isSafeHttpUrl('javascript:alert(1)'), false);
-  assert.equal(isSafeHttpUrl('data:text/html,hi'), false);
-  assert.equal(isSafeHttpUrl('not-a-url'), false);
-});
-
-test('extractGroundingSources deduplicates, filters unsafe URLs, and falls back to hostname', () => {
-  const chunks = [
-    { web: { uri: 'https://caqm.nic.in/grap-stage-3', title: 'CAQM GRAP Advisory' } },
-    { web: { uri: 'https://caqm.nic.in/grap-stage-3', title: 'Duplicate' } },
-    { web: { uri: 'javascript:void(0)', title: 'Bad link' } },
-    { web: { uri: 'https://www.cpcb.nic.in/aqi-bulletin' } },
-  ];
-
-  const sources = extractGroundingSources(chunks);
-  assert.equal(sources.length, 2);
-  assert.deepEqual(sources[0], {
-    title: 'CAQM GRAP Advisory',
-    uri: 'https://caqm.nic.in/grap-stage-3',
+describe('grounding utilities', () => {
+  it('accepts http/https and rejects javascript/data schemes', () => {
+    expect(isSafeHttpUrl('https://cpcb.nic.in/air-quality')).toBe(true);
+    expect(isSafeHttpUrl('http://caqm.nic.in/orders')).toBe(true);
+    expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeHttpUrl('data:text/html,hi')).toBe(false);
+    expect(isSafeHttpUrl('not-a-url')).toBe(false);
   });
-  assert.deepEqual(sources[1], {
-    title: 'cpcb.nic.in',
-    uri: 'https://www.cpcb.nic.in/aqi-bulletin',
+
+  it('deduplicates, filters unsafe URLs, and falls back to hostname', () => {
+    const chunks = [
+      { web: { uri: 'https://caqm.nic.in/grap-stage-3', title: 'CAQM GRAP Advisory' } },
+      { web: { uri: 'https://caqm.nic.in/grap-stage-3', title: 'Duplicate' } },
+      { web: { uri: 'javascript:void(0)', title: 'Bad link' } },
+      { web: { uri: 'https://www.cpcb.nic.in/aqi-bulletin' } },
+    ];
+
+    const sources = extractGroundingSources(chunks);
+    expect(sources).toEqual([
+      { title: 'CAQM GRAP Advisory', uri: 'https://caqm.nic.in/grap-stage-3' },
+      { title: 'cpcb.nic.in', uri: 'https://www.cpcb.nic.in/aqi-bulletin' },
+    ]);
+    expect(extractGroundingSources(undefined)).toEqual([]);
   });
-});
 
-test('parseGroundedLocalContext extracts structured fields from fenced JSON output', () => {
-  const sample = `\`\`\`json
-  {
-    "summary": "Delhi NCR is under heavy winter haze today.",
-    "causes": ["Thermal inversion", "Traffic emissions"],
-    "advisoryNote": "CAQM GRAP Stage III curbs apply to non-essential construction."
-  }
-  \`\`\``;
+  it('extracts structured fields from fenced JSON output and handles invalid input', () => {
+    const sample = `\`\`\`json
+    {
+      "summary": "Delhi NCR is under heavy winter haze today.",
+      "causes": ["Thermal inversion", "Traffic emissions"],
+      "advisoryNote": "CAQM GRAP Stage III curbs apply to non-essential construction."
+    }
+    \`\`\``;
 
-  const parsed = parseGroundedLocalContext(sample);
-  assert.ok(parsed);
-  assert.equal(parsed.summary, 'Delhi NCR is under heavy winter haze today.');
-  assert.deepEqual(parsed.causes, ['Thermal inversion', 'Traffic emissions']);
-  assert.match(parsed.advisoryNote, /GRAP Stage III/);
-});
+    const parsed = parseGroundedLocalContext(sample);
+    expect(parsed?.summary).toBe('Delhi NCR is under heavy winter haze today.');
+    expect(parsed?.causes).toEqual(['Thermal inversion', 'Traffic emissions']);
+    expect(parsed?.advisoryNote).toMatch(/GRAP Stage III/);
 
-test('cleanGroundedProse strips markdown formatting and citation markers', () => {
-  const cleaned = cleanGroundedProse(
-    '## Advisory\n- **GRAP Stage III** is active in Delhi NCR [1].\n- Follow CPCB updates [2].'
-  );
-  assert.equal(cleaned, 'Advisory GRAP Stage III is active in Delhi NCR . Follow CPCB updates .');
-});
+    expect(parseGroundedLocalContext('')).toBeNull();
+    expect(parseGroundedLocalContext('plain text without json')).toBeNull();
+  });
 
-test('isQuotaExhaustedError identifies 429 and RESOURCE_EXHAUSTED errors', () => {
-  assert.equal(isQuotaExhaustedError({ status: 429 }), true);
-  assert.equal(isQuotaExhaustedError(new Error('RESOURCE_EXHAUSTED quota exceeded')), true);
-  assert.equal(isQuotaExhaustedError({ status: 503, message: 'UNAVAILABLE' }), false);
-  assert.equal(isQuotaExhaustedError(null), false);
+  it('strips markdown formatting and citation markers', () => {
+    const cleaned = cleanGroundedProse(
+      '## Advisory\n- **GRAP Stage III** is active in Delhi NCR [1].\n- Follow CPCB updates [2].'
+    );
+    expect(cleaned).toBe(
+      'Advisory GRAP Stage III is active in Delhi NCR . Follow CPCB updates .'
+    );
+  });
+
+  it('identifies 429 and RESOURCE_EXHAUSTED errors', () => {
+    expect(isQuotaExhaustedError({ status: 429 })).toBe(true);
+    expect(isQuotaExhaustedError(new Error('RESOURCE_EXHAUSTED quota exceeded'))).toBe(true);
+    expect(isQuotaExhaustedError({ status: 503, message: 'UNAVAILABLE' })).toBe(false);
+    expect(isQuotaExhaustedError(null)).toBe(false);
+  });
 });

@@ -75,7 +75,6 @@ export function AnimatedNumber({
   useEffect(() => {
     if (prefersReduced || !Number.isFinite(value)) {
       currentRef.current = value;
-      setDisplay(value);
       return;
     }
     const fromVal = currentRef.current;
@@ -90,10 +89,11 @@ export function AnimatedNumber({
     return () => controls.stop();
   }, [value, prefersReduced, duration]);
 
-  const formatted = Number.isFinite(display)
+  const activeValue = prefersReduced || !Number.isFinite(value) ? value : display;
+  const formatted = Number.isFinite(activeValue)
     ? decimals > 0
-      ? display.toFixed(decimals)
-      : Math.round(display).toLocaleString()
+      ? activeValue.toFixed(decimals)
+      : Math.round(activeValue).toLocaleString()
     : '0';
 
   return (

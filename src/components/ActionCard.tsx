@@ -274,7 +274,9 @@ export const ActionCard = memo(function ActionCard({
             />
           )}
           <ImpactIcon className="relative z-10 h-3.5 w-3.5 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
-          <span className="relative z-10 leading-snug">{item.impact}</span>
+          <span className="relative z-10 leading-snug">
+            <span className="font-bold">{copy.dashboard.impactLabel}:</span> {item.impact}
+          </span>
         </div>
       </div>
     </motion.article>

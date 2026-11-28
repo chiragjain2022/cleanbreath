@@ -15,6 +15,7 @@ import {
   BookOpen,
   CheckSquare,
   ClipboardList,
+  Contrast,
   ExternalLink,
   MapPin,
   MessageSquare,
@@ -69,7 +70,11 @@ import { AtmosphereBackground } from './components/AtmosphereBackground';
 import { CleanBreathLogoMark } from './components/VisualPrimitives';
 import { LandingScreen } from './components/LandingScreen';
 import { ButtonRippleLayer, ToastProvider, useToast } from './components/ToastSystem';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { computeDailyScore } from './utils/impactAnalytics';
+import { formatHouseholdSummary } from './utils/profileValidation';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { useAccessibilityPrefs } from './hooks/useAccessibilityPrefs';
 
 const ImpactPage = lazy(() =>
   import('./components/ImpactPage').then((m) => ({ default: m.ImpactPage }))
@@ -168,9 +173,8 @@ function AppContent() {
   const [detectedLandingLocation, setDetectedLandingLocation] = useState<LocationProfile | null>(null);
   const [activeTab, setActiveTabState] = useState<TabId>(() => readTabFromHash());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [isOffline, setIsOffline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
-  );
+  const isOffline = useOnlineStatus();
+  const { largeText, setLargeText, highContrast, setHighContrast } = useAccessibilityPrefs();
 
   const [language, setLanguage] = useState<Language>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.lang);
@@ -179,10 +183,6 @@ function AppContent() {
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     return localStorage.getItem(STORAGE_KEYS.theme) === 'dark';
-  });
-
-  const [largeText, setLargeText] = useState<boolean>(() => {
-    return localStorage.getItem(STORAGE_KEYS.largeText) === 'true';
   });
 
   const [trackerState, setTrackerState] = useState<TrackerState>(() => {
@@ -236,18 +236,6 @@ function AppContent() {
     };
   }, []);
 
-  // Track online/offline connectivity
-  useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
   // Cancel any in-flight network requests on unmount
   useEffect(() => {
     return () => {
@@ -256,29 +244,18 @@ function AppContent() {
     };
   }, []);
 
-  // Sync dark mode and large text classes on <html>
+  // Sync dark mode class on <html>
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem(STORAGE_KEYS.theme, darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('large-text', largeText);
-    localStorage.setItem(STORAGE_KEYS.largeText, String(largeText));
-  }, [largeText]);
-
-  useEffect(() => {
     document.documentElement.lang = language;
     localStorage.setItem(STORAGE_KEYS.lang, language);
   }, [language]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.tracker, JSON.stringify(trackerState));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [trackerState]);
+  // Tracker state persisted via trackerStateWithTodayScore effect below
 
   useEffect(() => {
     try {
@@ -600,30 +577,41 @@ function AppContent() {
   const copy = getCopy(language);
   const allActions = useMemo(() => extractAllActions(plan), [plan]);
   const todayKey = getTodayDateKey();
-  const completedToday = trackerState.history[todayKey] ?? [];
+  const completedToday = useMemo(
+    () => trackerState.history[todayKey] ?? [],
+    [trackerState.history, todayKey]
+  );
   const trackerStats = useMemo(
     () => calculateTrackerStats(allActions, completedToday, airQuality?.pm25 ?? 90),
     [allActions, completedToday, airQuality?.pm25]
   );
 
-  // Persist today's estimated CleanBreath score (0-100) into localStorage trackerState
-  useEffect(() => {
-    if (allActions.length === 0) return;
+  // Derive today's estimated CleanBreath score (0-100) without triggering cascading effect renders
+  const effectiveTrackerState = useMemo<TrackerState>(() => {
+    if (allActions.length === 0) return trackerState;
     const nextScore = computeDailyScore(
       trackerStats.exposureReducedPct,
       trackerStats.co2AvoidedKg
     );
-    setTrackerState((prev) => {
-      if ((prev.dailyScores?.[todayKey] ?? -1) === nextScore) return prev;
-      return {
-        ...prev,
-        dailyScores: {
-          ...(prev.dailyScores ?? {}),
-          [todayKey]: nextScore,
-        },
-      };
-    });
-  }, [allActions.length, todayKey, trackerStats.exposureReducedPct, trackerStats.co2AvoidedKg]);
+    if ((trackerState.dailyScores?.[todayKey] ?? -1) === nextScore) {
+      return trackerState;
+    }
+    return {
+      ...trackerState,
+      dailyScores: {
+        ...(trackerState.dailyScores ?? {}),
+        [todayKey]: nextScore,
+      },
+    };
+  }, [allActions.length, todayKey, trackerState, trackerStats.exposureReducedPct, trackerStats.co2AvoidedKg]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.tracker, JSON.stringify(effectiveTrackerState));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [effectiveTrackerState]);
 
   // Cinematic landing screen before first-time onboarding
   if (!profile && showLanding) {
@@ -824,40 +812,7 @@ function AppContent() {
                     {profile.location.name}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {(() => {
-                      const parts: string[] = [];
-                      if (profile.household.adults > 0) {
-                        parts.push(
-                          `${profile.household.adults} ${
-                            language === 'hi'
-                              ? 'वयस्क'
-                              : profile.household.adults === 1
-                                ? 'adult'
-                                : 'adults'
-                          }`
-                        );
-                      }
-                      const totalKids =
-                        profile.household.infantsToddlers +
-                        profile.household.children +
-                        profile.household.teens;
-                      if (totalKids > 0) {
-                        parts.push(
-                          `${totalKids} ${
-                            language === 'hi' ? 'बच्चे' : totalKids === 1 ? 'child' : 'children'
-                          }`
-                        );
-                      }
-                      if (profile.household.elderly > 0) {
-                        parts.push(
-                          `${profile.household.elderly} ${language === 'hi' ? 'बुजुर्ग' : 'elderly'}`
-                        );
-                      }
-                      if (profile.household.hasAsthmaOrLungHeart) {
-                        parts.push(language === 'hi' ? 'श्वसन देखभाल' : 'Respiratory care');
-                      }
-                      return parts.join(' · ');
-                    })()}
+                    {formatHouseholdSummary(profile.household, language)}
                   </p>
                   <button
                     type="button"
@@ -881,8 +836,8 @@ function AppContent() {
               )}
             </div>
 
-            {/* Sidebar Accessibility Footer (A+ Large Text) */}
-            <div className="pt-4 border-t cb-divider">
+            {/* Sidebar Accessibility Footer (Large Text & High-Contrast Mode) */}
+            <div className="pt-4 border-t cb-divider space-y-2">
               <button
                 type="button"
                 onClick={() => setLargeText((v) => !v)}
@@ -897,6 +852,21 @@ function AppContent() {
               >
                 <TypeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {!sidebarCollapsed && <span>{copy.controls.largeText} (A+)</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => setHighContrast((v) => !v)}
+                aria-pressed={highContrast}
+                aria-label={copy.controls.highContrast}
+                title={copy.controls.highContrast}
+                className={`w-full min-h-[44px] rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all ${
+                  highContrast
+                    ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-950 shadow-sm'
+                    : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-white/10'
+                }`}
+              >
+                <Contrast className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {!sidebarCollapsed && <span>{copy.controls.highContrast}</span>}
               </button>
             </div>
           </aside>
@@ -1062,85 +1032,87 @@ function AppContent() {
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.2 }}
                   >
-                    <Suspense fallback={<TabLoadingFallback />}>
-                      {activeTab === 'plan' && (
-                        <PlanDashboard
-                          profile={profile}
-                          airQuality={airQuality}
-                          aqiLoading={aqiLoading}
-                          aqiError={aqiError}
-                          plan={plan}
-                          planLoading={planLoading}
-                          planError={planError}
-                          language={language}
-                          completedIds={completedToday}
-                          trackerStats={trackerStats}
-                          onToggleAction={handleToggleAction}
-                          onRefreshAqi={() => loadLiveAqiAndPlan(profile, language, true)}
-                          onRetryPlan={() => {
-                            if (airQuality) {
-                              requestPlan(profile, airQuality, language, true);
-                            } else {
-                              loadLiveAqiAndPlan(profile, language, true);
-                            }
-                          }}
-                          onOpenManualAqi={() => setManualModalOpen(true)}
-                        />
-                      )}
+                    <ErrorBoundary language={language}>
+                      <Suspense fallback={<TabLoadingFallback />}>
+                        {activeTab === 'plan' && (
+                          <PlanDashboard
+                            profile={profile}
+                            airQuality={airQuality}
+                            aqiLoading={aqiLoading}
+                            aqiError={aqiError}
+                            plan={plan}
+                            planLoading={planLoading}
+                            planError={planError}
+                            language={language}
+                            completedIds={completedToday}
+                            trackerStats={trackerStats}
+                            onToggleAction={handleToggleAction}
+                            onRefreshAqi={() => loadLiveAqiAndPlan(profile, language, true)}
+                            onRetryPlan={() => {
+                              if (airQuality) {
+                                requestPlan(profile, airQuality, language, true);
+                              } else {
+                                loadLiveAqiAndPlan(profile, language, true);
+                              }
+                            }}
+                            onOpenManualAqi={() => setManualModalOpen(true)}
+                          />
+                        )}
 
-                      {activeTab === 'impact' && (
-                        <ImpactPage
-                          profile={profile}
-                          airQuality={airQuality}
-                          aqiLoading={aqiLoading}
-                          trackerState={trackerState}
-                          stats={trackerStats}
-                          language={language}
-                          darkMode={darkMode}
-                          onGoToTracker={() => setActiveTab('tracker')}
-                        />
-                      )}
+                        {activeTab === 'impact' && (
+                          <ImpactPage
+                            profile={profile}
+                            airQuality={airQuality}
+                            aqiLoading={aqiLoading}
+                            trackerState={effectiveTrackerState}
+                            stats={trackerStats}
+                            language={language}
+                            darkMode={darkMode}
+                            onGoToTracker={() => setActiveTab('tracker')}
+                          />
+                        )}
 
-                      {activeTab === 'chat' && (
-                        <AskCleanBreath
-                          profile={profile}
-                          airQuality={airQuality}
-                          language={language}
-                          messages={chatMessages}
-                          onMessagesChange={setChatMessages}
-                          onEmergencyDetected={() => setSymptomEmergency(true)}
-                        />
-                      )}
+                        {activeTab === 'chat' && (
+                          <AskCleanBreath
+                            profile={profile}
+                            airQuality={airQuality}
+                            language={language}
+                            messages={chatMessages}
+                            onMessagesChange={setChatMessages}
+                            onEmergencyDetected={() => setSymptomEmergency(true)}
+                          />
+                        )}
 
-                      {activeTab === 'tracker' && (
-                        <ImpactTracker
-                          actions={allActions}
-                          trackerState={trackerState}
-                          stats={trackerStats}
-                          language={language}
-                          onToggleAction={handleToggleAction}
-                          onGoToPlan={() => setActiveTab('plan')}
-                        />
-                      )}
+                        {activeTab === 'tracker' && (
+                          <ImpactTracker
+                            actions={allActions}
+                            trackerState={effectiveTrackerState}
+                            stats={trackerStats}
+                            language={language}
+                            onToggleAction={handleToggleAction}
+                            onGoToPlan={() => setActiveTab('plan')}
+                          />
+                        )}
 
-                      {activeTab === 'community' && (
-                        <CommunityMode
-                          profile={profile}
-                          airQuality={airQuality}
-                          language={language}
-                          communityPlan={communityPlan}
-                          onCommunityPlanChange={setCommunityPlan}
-                        />
-                      )}
+                        {activeTab === 'community' && (
+                          <CommunityMode
+                            profile={profile}
+                            airQuality={airQuality}
+                            language={language}
+                            communityPlan={communityPlan}
+                            onCommunityPlanChange={setCommunityPlan}
+                          />
+                        )}
 
-                      {activeTab === 'about' && (
-                        <AboutMethodologyPage
-                          language={language}
-                          onGoToPlan={() => setActiveTab('plan')}
-                          onClearData={handleClearAllData}
-                        />
-                      )}
-                    </Suspense>
+                        {activeTab === 'about' && (
+                          <AboutMethodologyPage
+                            language={language}
+                            onGoToPlan={() => setActiveTab('plan')}
+                            onClearData={handleClearAllData}
+                          />
+                        )}
+                      </Suspense>
+                    </ErrorBoundary>
                   </motion.div>
                 </AnimatePresence>
 

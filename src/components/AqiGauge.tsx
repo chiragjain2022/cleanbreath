@@ -498,6 +498,38 @@ export function AqiGauge({
           </p>
         </div>
       </div>
+
+      {/* Screen-reader data table alternative for the SVG AQI gauge and pollutant sparklines */}
+      <div className="sr-only">
+        <table>
+          <caption>
+            {locationName} — {copy.dashboard.liveAqi} ({severityLabel})
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">{language === 'hi' ? 'मापदंड' : 'Metric'}</th>
+              <th scope="col">{language === 'hi' ? 'मान' : 'Reading'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>US AQI</td>
+              <td>
+                {aqiVal} ({severityLabel})
+              </td>
+            </tr>
+            {statTiles.map((tile) => (
+              <tr key={`sr-${tile.id}`}>
+                <td>{tile.label}</td>
+                <td>
+                  {tile.value}
+                  {tile.unit ? ` ${tile.unit}` : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </motion.section>
   );
 }

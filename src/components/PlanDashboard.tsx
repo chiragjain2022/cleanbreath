@@ -133,7 +133,7 @@ export function PlanDashboard({
   const handleCopyPlan = async () => {
     if (!plan || !airQuality) return;
     const text = formatPlanAsText(plan, profile, airQuality, language);
-    let didCopy = false;
+    let didCopy: boolean;
     try {
       await navigator.clipboard.writeText(text);
       didCopy = true;
@@ -389,12 +389,17 @@ export function PlanDashboard({
             >
               <div className="space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span
-                    className={`font-semibold ${severity?.textClass ?? 'text-emerald-600 dark:text-emerald-300'}`}
-                  >
-                    {localizeRiskLevel(plan.todaySummary.riskLevel, language)} ·{' '}
-                    {language === 'hi' ? 'आज का निष्कर्ष' : "Today's Brief"}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`font-semibold ${severity?.textClass ?? 'text-emerald-600 dark:text-emerald-300'}`}
+                    >
+                      {localizeRiskLevel(plan.todaySummary.riskLevel, language)} ·{' '}
+                      {language === 'hi' ? 'आज का निष्कर्ष' : "Today's Brief"}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border cb-divider cb-glass-subtle px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      {copy.dashboard.builtForBadge}
+                    </span>
+                  </div>
                   {plan.language !== language && (
                     <button
                       type="button"

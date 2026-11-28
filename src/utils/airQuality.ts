@@ -4,17 +4,19 @@ import type {
   CleanBreathPlan,
   HourlyForecastPoint,
   Language,
-  LocationProfile,
   RiskLevel,
   UserProfile,
 } from '../types';
 
-export const AQI_THRESHOLDS = {
-  goodMax: 50,
-  moderateMax: 100,
-  poorMax: 200,
-  veryPoorMax: 300,
-} as const;
+import {
+  AQI_COLORS,
+  AQI_THRESHOLDS,
+  DEFAULT_LOCATION,
+  DEMO_PROFILE,
+  PRESET_CITIES,
+} from '../constants/index.ts';
+
+export { AQI_COLORS, AQI_THRESHOLDS, DEFAULT_LOCATION, DEMO_PROFILE, PRESET_CITIES };
 
 export interface AqiSeverityMeta {
   level: RiskLevel;
@@ -58,49 +60,6 @@ export function localizeAirQualitySource(
   }
   return lang === 'hi' ? 'Open-Meteo वायु गुणवत्ता API' : 'Open-Meteo Air Quality API';
 }
-
-export const DEFAULT_LOCATION: LocationProfile = {
-  name: 'Delhi NCR',
-  region: 'Delhi',
-  country: 'India',
-  latitude: 28.6139,
-  longitude: 77.209,
-  source: 'default',
-};
-
-export const DEMO_PROFILE: UserProfile = {
-  location: DEFAULT_LOCATION,
-  household: {
-    adults: 2,
-    infantsToddlers: 1,
-    children: 0,
-    teens: 0,
-    elderly: 1,
-    hasAsthmaOrLungHeart: true,
-    hasPregnancy: false,
-    hasPets: false,
-  },
-  lifestyle: {
-    commuteMode: 'two_wheeler',
-    cookingFuel: 'lpg_png',
-    heatingMethod: 'electric_oil',
-    homeType: 'apartment',
-    hasPurifier: false,
-  },
-};
-
-export const PRESET_CITIES: LocationProfile[] = [
-  { name: 'Delhi NCR', region: 'Delhi', country: 'India', latitude: 28.6139, longitude: 77.209, source: 'search' },
-  { name: 'Gurugram', region: 'Haryana', country: 'India', latitude: 28.4595, longitude: 77.0266, source: 'search' },
-  { name: 'Noida', region: 'Uttar Pradesh', country: 'India', latitude: 28.5355, longitude: 77.391, source: 'search' },
-  { name: 'Lucknow', region: 'Uttar Pradesh', country: 'India', latitude: 26.8467, longitude: 80.9462, source: 'search' },
-  { name: 'Patna', region: 'Bihar', country: 'India', latitude: 25.5941, longitude: 85.1376, source: 'search' },
-  { name: 'Mumbai', region: 'Maharashtra', country: 'India', latitude: 19.076, longitude: 72.8777, source: 'search' },
-  { name: 'Kolkata', region: 'West Bengal', country: 'India', latitude: 22.5726, longitude: 88.3639, source: 'search' },
-  { name: 'Bengaluru', region: 'Karnataka', country: 'India', latitude: 12.9716, longitude: 77.5946, source: 'search' },
-  { name: 'Chandigarh', region: 'Punjab & Haryana', country: 'India', latitude: 30.7333, longitude: 76.7794, source: 'search' },
-  { name: 'Lahore', region: 'Punjab', country: 'Pakistan', latitude: 31.5204, longitude: 74.3587, source: 'search' },
-];
 
 export function getAqiSeverity(aqi: number): AqiSeverityMeta {
   const safeAqi = Number.isFinite(aqi) ? Math.max(0, Math.round(aqi)) : 0;

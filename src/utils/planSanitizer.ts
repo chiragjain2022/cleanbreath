@@ -22,6 +22,24 @@ const BLOCKED_FINISH_REASONS = new Set([
   'IMAGE_SAFETY',
 ]);
 
+function stripControlChars(input: string, allowNewlines: boolean): string {
+  let result = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    const isLineBreak = code === 9 || code === 10 || code === 13;
+    if (code < 32 || code === 127) {
+      if (allowNewlines && isLineBreak) {
+        result += input[i];
+      } else if (!allowNewlines) {
+        result += ' ';
+      }
+    } else {
+      result += input[i];
+    }
+  }
+  return result;
+}
+
 /**
  * Strips control characters and enforces a strict max length on untrusted user strings.
  */
@@ -31,9 +49,7 @@ export function sanitizeUserInput(
   allowNewlines = false
 ): string {
   if (typeof raw !== 'string') return '';
-  const withoutControl = allowNewlines
-    ? raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    : raw.replace(/[\u0000-\u001F\u007F]/g, ' ');
+  const withoutControl = stripControlChars(raw, allowNewlines);
   const normalized = allowNewlines
     ? withoutControl.replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').trim()
     : withoutControl.replace(/\s+/g, ' ').trim();

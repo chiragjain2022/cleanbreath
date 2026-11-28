@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, expect, it } from 'vitest';
 import {
   buildAqiCacheKey,
   buildPlanCacheKey,
@@ -30,67 +29,86 @@ const SAMPLE_AQI: AirQualityData = {
   fetchedAt: '2026-11-28T06:00:00.000Z',
 };
 
-test('writeCache and readCache honor 10-minute TTL and allowStale fallback', () => {
-  const storage = createMemoryStorage();
-  const t0 = 1_700_000_000_000;
-  writeCache('aqi_cache', '28.61,77.21', { usAqi: 250 }, t0, storage);
+describe('cache helpers', () => {
+  it('honors 10-minute TTL and allowStale fallback', () => {
+    const storage = createMemoryStorage();
+    const t0 = 1_700_000_000_000;
+    writeCache('aqi_cache', '28.61,77.21', { usAqi: 250 }, t0, storage);
 
-  // Within 10 minutes -> fresh hit
-  const fresh = readCache<{ usAqi: number }>(
-    'aqi_cache',
-    '28.61,77.21',
-    { now: t0 + CACHE_TTL_MS - 1000 },
-    storage
-  );
-  assert.ok(fresh);
-  assert.equal(fresh.data.usAqi, 250);
-  assert.equal(fresh.isStale, false);
+    const fresh = readCache<{ usAqi: number }>(
+      'aqi_cache',
+      '28.61,77.21',
+      { now: t0 + CACHE_TTL_MS - 1000 },
+      storage
+    );
+    expect(fresh).not.toBeNull();
+    expect(fresh?.data.usAqi).toBe(250);
+    expect(fresh?.isStale).toBe(false);
 
-  // Key mismatch -> miss
-  const mismatch = readCache<{ usAqi: number }>(
-    'aqi_cache',
-    '19.08,72.88',
-    { now: t0 + 1000 },
-    storage
-  );
-  assert.equal(mismatch, null);
+    const mismatch = readCache<{ usAqi: number }>(
+      'aqi_cache',
+      '19.08,72.88',
+      { now: t0 + 1000 },
+      storage
+    );
+    expect(mismatch).toBeNull();
 
-  // Past 10 minutes -> expired unless allowStale is true
-  const expired = readCache<{ usAqi: number }>(
-    'aqi_cache',
-    '28.61,77.21',
-    { now: t0 + CACHE_TTL_MS + 1000 },
-    storage
-  );
-  assert.equal(expired, null);
+    const expired = readCache<{ usAqi: number }>(
+      'aqi_cache',
+      '28.61,77.21',
+      { now: t0 + CACHE_TTL_MS + 1000 },
+      storage
+    );
+    expect(expired).toBeNull();
 
-  const stale = readCache<{ usAqi: number }>(
-    'aqi_cache',
-    '28.61,77.21',
-    { now: t0 + CACHE_TTL_MS + 1000, allowStale: true },
-    storage
-  );
-  assert.ok(stale);
-  assert.equal(stale.data.usAqi, 250);
-  assert.equal(stale.isStale, true);
+    const stale = readCache<{ usAqi: number }>(
+      'aqi_cache',
+      '28.61,77.21',
+      { now: t0 + CACHE_TTL_MS + 1000, allowStale: true },
+      storage
+    );
+    expect(stale?.data.usAqi).toBe(250);
+    expect(stale?.isStale).toBe(true);
 
-  // readLatestCachedValue ignores key for offline recovery
-  const latest = readLatestCachedValue<{ usAqi: number }>('aqi_cache', storage);
-  assert.ok(latest);
-  assert.equal(latest.data.usAqi, 250);
-});
+    const latest = readLatestCachedValue<{ usAqi: number }>('aqi_cache', storage);
+    expect(latest?.data.usAqi).toBe(250);
+  });
 
-test('buildAqiCacheKey rounds slight GPS drift and buildPlanCacheKey differentiates language & profile', () => {
-  assert.equal(buildAqiCacheKey(28.6139, 77.209), '28.61,77.21');
-  assert.equal(buildAqiCacheKey(28.6141, 77.2091), '28.61,77.21');
+  it('handles QuotaExceededError, restricted storage, and corrupted JSON without throwing', () => {
+    const failingStorage = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
 
-  const keyEn = buildPlanCacheKey(DEMO_PROFILE, SAMPLE_AQI, 'en');
-  const keyHi = buildPlanCacheKey(DEMO_PROFILE, SAMPLE_AQI, 'hi');
-  assert.notEqual(keyEn, keyHi);
+    expect(() => writeCache('k', 'v', { ok: true }, Date.now(), failingStorage)).not.toThrow();
+    expect(readCache('k', 'v', {}, failingStorage)).toBeNull();
+    expect(readLatestCachedValue('k', failingStorage)).toBeNull();
 
-  const modifiedProfile = {
-    ...DEMO_PROFILE,
-    household: { ...DEMO_PROFILE.household, hasAsthmaOrLungHeart: !DEMO_PROFILE.household.hasAsthmaOrLungHeart },
-  };
-  assert.notEqual(keyEn, buildPlanCacheKey(modifiedProfile, SAMPLE_AQI, 'en'));
+    const corruptStorage = createMemoryStorage();
+    corruptStorage.setItem('corrupt', '{not-valid-json');
+    expect(readCache('corrupt', 'k', {}, corruptStorage)).toBeNull();
+    expect(readLatestCachedValue('corrupt', corruptStorage)).toBeNull();
+  });
+
+  it('rounds slight GPS drift and differentiates language & profile in cache keys', () => {
+    expect(buildAqiCacheKey(28.6139, 77.209)).toBe('28.61,77.21');
+    expect(buildAqiCacheKey(28.6141, 77.2091)).toBe('28.61,77.21');
+
+    const keyEn = buildPlanCacheKey(DEMO_PROFILE, SAMPLE_AQI, 'en');
+    const keyHi = buildPlanCacheKey(DEMO_PROFILE, SAMPLE_AQI, 'hi');
+    expect(keyEn).not.toBe(keyHi);
+
+    const modifiedProfile = {
+      ...DEMO_PROFILE,
+      household: {
+        ...DEMO_PROFILE.household,
+        hasAsthmaOrLungHeart: !DEMO_PROFILE.household.hasAsthmaOrLungHeart,
+      },
+    };
+    expect(keyEn).not.toBe(buildPlanCacheKey(modifiedProfile, SAMPLE_AQI, 'en'));
+  });
 });

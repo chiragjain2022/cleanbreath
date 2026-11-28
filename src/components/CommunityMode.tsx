@@ -97,7 +97,7 @@ export function CommunityMode({
   const handleCopyNotice = async () => {
     if (!communityPlan) return;
     const text = communityPlan.shareableNotice;
-    let didCopy = false;
+    let didCopy: boolean;
     try {
       await navigator.clipboard.writeText(text);
       didCopy = true;

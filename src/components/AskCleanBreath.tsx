@@ -78,6 +78,8 @@ export function AskCleanBreath({
           'Cheap purifier ideas',
         ];
 
+  const msgSeqRef = useRef(0);
+
   const handleSend = async (rawText?: string, isRetry = false) => {
     const question = (rawText ?? input).trim().slice(0, 1000);
     if (!question || sending) return;
@@ -92,7 +94,7 @@ export function AskCleanBreath({
       : [
           ...messages,
           {
-            id: `u-${Date.now()}`,
+            id: `u-${++msgSeqRef.current}-${messages.length}`,
             role: 'user' as const,
             text: question,
             timestamp: new Date().toISOString(),
@@ -125,7 +127,7 @@ export function AskCleanBreath({
         controller.signal
       );
       const assistantMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
+        id: `a-${++msgSeqRef.current}-${nextMessages.length}`,
         role: 'assistant',
         text: res.reply,
         timestamp: res.timestamp,

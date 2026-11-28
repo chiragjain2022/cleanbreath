@@ -105,6 +105,47 @@
     font-size: 18px;
   }
 
+  /* WCAG 2.2 AA/AAA High-Contrast Mode */
+  html.high-contrast {
+    --cb-bg: #ffffff;
+    --cb-bg-elevated: #ffffff;
+    --cb-surface: #ffffff;
+    --cb-surface-strong: #ffffff;
+    --cb-surface-subtle: #f1f5f9;
+    --cb-border: #0f172a;
+    --cb-border-strong: #020617;
+    --cb-text: #020617;
+    --cb-text-secondary: #0f172a;
+    --cb-text-muted: #1e293b;
+  }
+
+  html.dark.high-contrast {
+    --cb-bg: #020617;
+    --cb-bg-elevated: #0b1220;
+    --cb-surface: #0b1220;
+    --cb-surface-strong: #020617;
+    --cb-surface-subtle: #111827;
+    --cb-border: #f8fafc;
+    --cb-border-strong: #ffffff;
+    --cb-text: #ffffff;
+    --cb-text-secondary: #f1f5f9;
+    --cb-text-muted: #e2e8f0;
+  }
+
+  html.high-contrast .cb-card,
+  html.high-contrast .cb-card-hero,
+  html.high-contrast .cb-glass,
+  html.high-contrast .cb-glass-strong {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-width: 2px;
+  }
+
+  html.high-contrast *:focus-visible {
+    outline: 3px solid #059669;
+    outline-offset: 3px;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.025em;

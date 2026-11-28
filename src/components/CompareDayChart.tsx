@@ -7,10 +7,16 @@ import { getCopy } from '../utils/i18n';
 interface CompareDayChartProps {
   stats: TrackerStats;
   language: Language;
+  headingLevel?: 'h2' | 'h3';
 }
 
-export function CompareDayChart({ stats, language }: CompareDayChartProps) {
+export function CompareDayChart({
+  stats,
+  language,
+  headingLevel = 'h2',
+}: CompareDayChartProps) {
   const copy = getCopy(language);
+  const HeadingTag = headingLevel;
   const maxVal = Math.max(stats.baselinePm25Exposure, 30);
 
   const bars = [
@@ -58,9 +64,9 @@ export function CompareDayChart({ stats, language }: CompareDayChartProps) {
     <div className="cb-card p-5 sm:p-6 flex flex-col justify-between h-full gap-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+          <HeadingTag className="font-display text-lg font-bold text-slate-900 dark:text-white">
             {copy.dashboard.compareTitle}
-          </h3>
+          </HeadingTag>
           <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
             {copy.dashboard.compareSubtitle}
           </p>

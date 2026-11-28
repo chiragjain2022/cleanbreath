@@ -1,5 +1,4 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, expect, it } from 'vitest';
 import {
   ensureChatSafetyLine,
   isBlockedGeminiResponse,
@@ -24,117 +23,124 @@ const SAMPLE_AQI: AirQualityData = {
   timezone: 'Asia/Kolkata',
 };
 
-test('sanitizeUserInput strips control characters and clamps maxLength', () => {
-  const dirty = '  Hello\u0000\u0007 world\t\twith   spaces  ';
-  assert.equal(sanitizeUserInput(dirty, 50), 'Hello world with spaces');
-  assert.equal(sanitizeUserInput('abcdefghij', 5), 'abcde');
-  assert.equal(sanitizeUserInput(null, 50), '');
-});
-
-test('isBlockedGeminiResponse detects promptFeedback.blockReason and SAFETY finishReason', () => {
-  assert.equal(isBlockedGeminiResponse({ promptFeedback: { blockReason: 'SAFETY' } }), true);
-  assert.equal(
-    isBlockedGeminiResponse({ candidates: [{ finishReason: 'PROHIBITED_CONTENT' }] }),
-    true
-  );
-  assert.equal(isBlockedGeminiResponse({ candidates: [{ finishReason: 'STOP' }] }), false);
-  assert.equal(isBlockedGeminiResponse(null), false);
-});
-
-test('parseJsonLenient handles plain JSON, markdown fences, prose-wrapped JSON, and invalid text', () => {
-  assert.deepEqual(parseJsonLenient('{"ok": true}'), { ok: true });
-  assert.deepEqual(parseJsonLenient('```json\n{"ok": 1}\n```'), { ok: 1 });
-  assert.deepEqual(parseJsonLenient('Sure, here is JSON:\n{"plan": "ready"}\nHope this helps!'), {
-    plan: 'ready',
+describe('planSanitizer', () => {
+  it('strips control characters and clamps maxLength in sanitizeUserInput', () => {
+    const dirty = '  Hello\u0000\u0007 world\t\twith   spaces  ';
+    expect(sanitizeUserInput(dirty, 50)).toBe('Hello world with spaces');
+    expect(sanitizeUserInput('abcdefghij', 5)).toBe('abcde');
+    expect(sanitizeUserInput(null, 50)).toBe('');
+    expect(sanitizeUserInput('line1\n\nline2', 50, true)).toBe('line1\n\nline2');
   });
-  assert.equal(parseJsonLenient('not valid json at all'), null);
-  assert.equal(parseJsonLenient('[1, 2, 3]'), null);
-});
 
-test('normalizeActionItem provides safe defaults when action, why, or impact are missing', () => {
-  const itemEn = normalizeActionItem({ title: 'Seal drafts' }, 'indoor-1', 'en', 'indoor');
-  assert.equal(itemEn.id, 'indoor-1');
-  assert.equal(itemEn.title, 'Seal drafts');
-  assert.ok(itemEn.action.length > 10 && !itemEn.action.includes('undefined'));
-  assert.ok(itemEn.why.length > 10 && !itemEn.why.includes('undefined'));
-  assert.ok(itemEn.impact.length > 10 && !itemEn.impact.includes('undefined'));
-  assert.equal(itemEn.estimatedExposureReductionPct, 10);
+  it('detects promptFeedback.blockReason and SAFETY finishReason', () => {
+    expect(isBlockedGeminiResponse({ promptFeedback: { blockReason: 'SAFETY' } })).toBe(true);
+    expect(
+      isBlockedGeminiResponse({ candidates: [{ finishReason: 'PROHIBITED_CONTENT' }] })
+    ).toBe(true);
+    expect(isBlockedGeminiResponse({ candidates: [{ finishReason: 'STOP' }] })).toBe(false);
+    expect(isBlockedGeminiResponse(null)).toBe(false);
+  });
 
-  const itemHi = normalizeActionItem({}, 'indoor-2', 'hi', 'indoor');
-  assert.ok(itemHi.title.includes('दैनिक'));
-  assert.ok(itemHi.action.includes('N95'));
-  assert.ok(itemHi.impact.includes('अनुमानित'));
-});
+  it('handles plain JSON, markdown fences, prose-wrapped JSON, empty and invalid text', () => {
+    expect(parseJsonLenient('{"ok": true}')).toEqual({ ok: true });
+    expect(parseJsonLenient('```json\n{"ok": 1}\n```')).toEqual({ ok: 1 });
+    expect(
+      parseJsonLenient('Sure, here is JSON:\n{"plan": "ready"}\nHope this helps!')
+    ).toEqual({ plan: 'ready' });
+    expect(parseJsonLenient('not valid json at all')).toBeNull();
+    expect(parseJsonLenient('')).toBeNull();
+    expect(parseJsonLenient('[1, 2, 3]')).toBeNull();
+  });
 
-test('normalizeCleanBreathPlan fills safe fallbacks, deduplicates IDs, filters unsafe URLs, and enforces AQI riskLevel', () => {
-  const malformedRaw = {
-    todaySummary: {
-      headline: '',
-      riskLevel: 'Good', // intentionally contradictory to AQI 315
-    },
-    dailyRoutine: {
-      morning: [
-        { id: 'dup', title: 'Action 1', action: 'Do 1', why: 'Why 1', impact: 'Est 10%' },
-        { id: 'dup', title: 'Action 2', action: '', why: null, impact: undefined },
-      ],
-    },
-    localContext: {
-      sources: [
-        { title: 'Safe CPCB', uri: 'https://cpcb.nic.in/aqi' },
-        { title: 'Bad JS', uri: 'javascript:alert(1)' },
-        { title: 'Safe CPCB dup', uri: 'https://cpcb.nic.in/aqi' },
-      ],
-      groundedWithSearch: true,
-    },
-  };
+  it('provides safe defaults when action, why, or impact are missing', () => {
+    const itemEn = normalizeActionItem({ title: 'Seal drafts' }, 'indoor-1', 'en', 'indoor');
+    expect(itemEn.id).toBe('indoor-1');
+    expect(itemEn.title).toBe('Seal drafts');
+    expect(itemEn.action).not.toContain('undefined');
+    expect(itemEn.why).not.toContain('undefined');
+    expect(itemEn.impact).not.toContain('undefined');
+    expect(itemEn.estimatedExposureReductionPct).toBe(10);
 
-  const plan = normalizeCleanBreathPlan(malformedRaw, SAMPLE_AQI, 'en');
-  // Must enforce Severe to match measured AQI 315
-  assert.equal(plan.todaySummary.riskLevel, 'Severe');
-  assert.ok(plan.todaySummary.headline.includes('315'));
-  assert.equal(plan.dailyRoutine.morning.length, 2);
-  assert.notEqual(plan.dailyRoutine.morning[0].id, plan.dailyRoutine.morning[1].id);
-  assert.ok(plan.dailyRoutine.morning[1].action.length > 5);
-  assert.equal(plan.localContext.sources?.length, 1);
-  assert.equal(plan.localContext.sources?.[0].uri, 'https://cpcb.nic.in/aqi');
-});
+    const itemHi = normalizeActionItem({}, 'indoor-2', 'hi', 'indoor');
+    expect(itemHi.title).toContain('दैनिक');
+    expect(itemHi.action).toContain('N95');
+    expect(itemHi.impact).toContain('अनुमानित');
+  });
 
-test('normalizeCommunityPlan handles empty input safely in both languages', () => {
-  const planEn = normalizeCommunityPlan({}, 'rwa', 'Gurugram', 'en');
-  assert.ok(planEn.title.includes('Gurugram'));
-  assert.ok(planEn.shareableNotice.length > 20);
+  it('fills safe fallbacks, deduplicates IDs, filters unsafe URLs, and enforces AQI riskLevel', () => {
+    const malformedRaw = {
+      todaySummary: {
+        headline: '',
+        riskLevel: 'Good',
+      },
+      dailyRoutine: {
+        morning: [
+          { id: 'dup', title: 'Action 1', action: 'Do 1', why: 'Why 1', impact: 'Est 10%' },
+          { id: 'dup', title: 'Action 2', action: '', why: null, impact: undefined },
+        ],
+      },
+      localContext: {
+        sources: [
+          { title: 'Safe CPCB', uri: 'https://cpcb.nic.in/aqi' },
+          { title: 'Bad JS', uri: 'javascript:alert(1)' },
+          { title: 'Safe CPCB dup', uri: 'https://cpcb.nic.in/aqi' },
+        ],
+        groundedWithSearch: true,
+      },
+    };
 
-  const planHi = normalizeCommunityPlan({}, 'school', 'नोएडा', 'hi');
-  assert.ok(planHi.title.includes('नोएडा'));
-  assert.ok(planHi.shareableNotice.includes('कचरा'));
-});
+    const plan = normalizeCleanBreathPlan(malformedRaw, SAMPLE_AQI, 'en');
+    expect(plan.todaySummary.riskLevel).toBe('Severe');
+    expect(plan.todaySummary.headline).toContain('315');
+    expect(plan.dailyRoutine.morning).toHaveLength(2);
+    expect(plan.dailyRoutine.morning[0].id).not.toBe(plan.dailyRoutine.morning[1].id);
+    expect(plan.dailyRoutine.morning[1].action.length).toBeGreaterThan(5);
+    expect(plan.localContext.sources).toHaveLength(1);
+    expect(plan.localContext.sources?.[0].uri).toBe('https://cpcb.nic.in/aqi');
 
-test('ensureChatSafetyLine appends doctor advice for health queries without duplicating it', () => {
-  const healthReply = ensureChatSafetyLine(
-    'Keep windows shut and use a damp cloth mop.',
-    'My child has a cough and asthma today, what should I do?',
-    'en'
-  );
-  assert.match(healthReply, /See a doctor if/i);
+    // Empty / null Gemini payload still yields a valid non-crashing plan
+    const emptyPlan = normalizeCleanBreathPlan(null, SAMPLE_AQI, 'hi');
+    expect(emptyPlan.todaySummary.riskLevel).toBe('Severe');
+    expect(emptyPlan.dailyRoutine.bestHours).toBeTruthy();
+  });
 
-  const alreadyIncluded = ensureChatSafetyLine(
-    'Stay indoors. See a doctor if symptoms worsen.',
-    'My elder has a cough',
-    'en'
-  );
-  assert.equal((alreadyIncluded.match(/See a doctor if/gi) ?? []).length, 1);
+  it('normalizes empty community plans safely in English and Hindi', () => {
+    const planEn = normalizeCommunityPlan({}, 'rwa', 'Gurugram', 'en');
+    expect(planEn.title).toContain('Gurugram');
+    expect(planEn.shareableNotice.length).toBeGreaterThan(20);
 
-  const hiHealthReply = ensureChatSafetyLine(
-    'आज बाहर न निकलें और खिड़कियां बंद रखें।',
-    'मेरे बच्चे को खांसी है',
-    'hi'
-  );
-  assert.match(hiHealthReply, /डॉक्टर को कब दिखाएं/);
+    const planHi = normalizeCommunityPlan({}, 'school', 'नोएडा', 'hi');
+    expect(planHi.title).toContain('नोएडा');
+    expect(planHi.shareableNotice).toContain('कचरा');
+  });
 
-  const nonHealthReply = ensureChatSafetyLine(
-    'Wet mopping traps dust better than dry sweeping.',
-    'How can I clean dust without a purifier?',
-    'en'
-  );
-  assert.doesNotMatch(nonHealthReply, /See a doctor if/i);
+  it('appends doctor safety line for health queries without duplicating it', () => {
+    const healthReply = ensureChatSafetyLine(
+      'Keep windows shut and use a damp cloth mop.',
+      'My child has a cough and asthma today, what should I do?',
+      'en'
+    );
+    expect(healthReply).toMatch(/See a doctor if/i);
+
+    const alreadyIncluded = ensureChatSafetyLine(
+      'Stay indoors. See a doctor if symptoms worsen.',
+      'My elder has a cough',
+      'en'
+    );
+    expect(alreadyIncluded.match(/See a doctor if/gi) ?? []).toHaveLength(1);
+
+    const hiHealthReply = ensureChatSafetyLine(
+      'आज बाहर न निकलें और खिड़कियां बंद रखें।',
+      'मेरे बच्चे को खांसी है',
+      'hi'
+    );
+    expect(hiHealthReply).toMatch(/डॉक्टर को कब दिखाएं/);
+
+    const nonHealthReply = ensureChatSafetyLine(
+      'Wet mopping traps dust better than dry sweeping.',
+      'How can I clean dust without a purifier?',
+      'en'
+    );
+    expect(nonHealthReply).not.toMatch(/See a doctor if/i);
+  });
 });

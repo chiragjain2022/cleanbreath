@@ -192,12 +192,18 @@ export function OnboardingWizard({
     };
   }, []);
 
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (trimmed.length < 2) {
+  const handleSearchQueryChange = (nextQuery: string) => {
+    setSearchQuery(nextQuery);
+    if (nextQuery.trim().length < 2) {
       setSearchResults([]);
       setHasSearched(false);
       setIsSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
       return;
     }
 
@@ -505,6 +511,7 @@ export function OnboardingWizard({
               <div
                 className="h-2 w-full rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden"
                 role="progressbar"
+                aria-label={`${copy.onboarding.stepOf} ${step} / ${TOTAL_STEPS}`}
                 aria-valuenow={step}
                 aria-valuemin={1}
                 aria-valuemax={TOTAL_STEPS}
@@ -607,7 +614,7 @@ export function OnboardingWizard({
                         type="text"
                         maxLength={80}
                         value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onChange={(e) => handleSearchQueryChange(e.target.value)}
                         placeholder={copy.onboarding.searchPlaceholder}
                         className="w-full min-h-[50px] pl-11 pr-11 rounded-2xl bg-white/80 dark:bg-white/5 border border-slate-300/80 dark:border-white/15 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/25 transition-all"
                       />

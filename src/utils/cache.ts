@@ -1,19 +1,7 @@
 import type { AirQualityData, Language, UserProfile } from '../types';
+import { CACHE_TTL_MS, STORAGE_KEYS } from '../constants/index.ts';
 
-export const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-export const STORAGE_KEYS = {
-  profile: 'cleanbreath_profile_v1',
-  tracker: 'cleanbreath_tracker_v1',
-  lang: 'cleanbreath_lang_v1',
-  theme: 'cleanbreath_theme_v1',
-  largeText: 'cleanbreath_large_text_v1',
-  cachedAqi: 'cleanbreath_aqi_cache_v1',
-  cachedPlan: 'cleanbreath_plan_cache_v1',
-  cachedChat: 'cleanbreath_chat_v1',
-  cachedCommunity: 'cleanbreath_community_v1',
-  onboardingDraft: 'cleanbreath_onboarding_draft_v1',
-} as const;
+export { CACHE_TTL_MS, STORAGE_KEYS };
 
 export interface CacheEnvelope<T> {
   key: string;

@@ -9,6 +9,7 @@ import type {
   LocationProfile,
   UserProfile,
 } from '../types';
+import { EXTERNAL_API_URLS, INPUT_LIMITS } from '../constants';
 import { formatFriendlyApiError } from '../utils/errorMessages';
 import {
   normalizeCleanBreathPlan,
@@ -79,10 +80,10 @@ export async function searchCities(
   language: Language = 'en',
   signal?: AbortSignal
 ): Promise<LocationProfile[]> {
-  const trimmed = sanitizeUserInput(query, 80);
+  const trimmed = sanitizeUserInput(query, INPUT_LIMITS.citySearch);
   if (trimmed.length < 2) return [];
 
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+  const url = `${EXTERNAL_API_URLS.openMeteoGeocoding}?name=${encodeURIComponent(
     trimmed
   )}&count=6&language=en&format=json`;
 
@@ -109,7 +110,7 @@ export async function searchCities(
           Number.isFinite(item.longitude)
       )
       .map((item) => ({
-        name: sanitizeUserInput(item.name, 80),
+        name: sanitizeUserInput(item.name, INPUT_LIMITS.citySearch),
         region: item.admin1 ? sanitizeUserInput(item.admin1, 60) : undefined,
         country: item.country ? sanitizeUserInput(item.country, 60) : undefined,
         latitude: item.latitude,
@@ -118,7 +119,7 @@ export async function searchCities(
       }));
   } catch (err) {
     if (isRequestCancelled(err)) throw err;
-    throw new Error(formatFriendlyApiError(err, 'search', language));
+    throw new Error(formatFriendlyApiError(err, 'search', language), { cause: err });
   }
 }
 
@@ -128,7 +129,7 @@ export async function reverseLookupCity(
   signal?: AbortSignal
 ): Promise<LocationProfile> {
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=10`;
+    const url = `${EXTERNAL_API_URLS.nominatimReverse}?format=json&lat=${latitude}&lon=${longitude}&zoom=10`;
     const res = await fetchWithTimeout(
       url,
       { headers: { Accept: 'application/json' } },
@@ -149,7 +150,7 @@ export async function reverseLookupCity(
       const addr = data?.address;
       const cityName = sanitizeUserInput(
         addr?.city || addr?.town || addr?.suburb || addr?.state_district || 'Your Location',
-        80
+        INPUT_LIMITS.citySearch
       );
       return {
         name: cityName || 'Your Location',
@@ -185,7 +186,7 @@ export async function fetchLiveAirQuality(
   language: Language = 'en',
   signal?: AbortSignal
 ): Promise<AirQualityData> {
-  const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${encodeURIComponent(
+  const url = `${EXTERNAL_API_URLS.openMeteoAirQuality}?latitude=${encodeURIComponent(
     latitude.toFixed(4)
   )}&longitude=${encodeURIComponent(
     longitude.toFixed(4)
@@ -276,7 +277,7 @@ export async function fetchLiveAirQuality(
     };
   } catch (err) {
     if (isRequestCancelled(err)) throw err;
-    throw new Error(formatFriendlyApiError(err, 'aqi', language));
+    throw new Error(formatFriendlyApiError(err, 'aqi', language), { cause: err });
   }
 }
 
@@ -323,7 +324,7 @@ export async function generateCleanBreathPlan(
     return normalizeCleanBreathPlan(data, airQuality, language, data.generatedAt);
   } catch (err) {
     if (isRequestCancelled(err)) throw err;
-    throw new Error(formatFriendlyApiError(err, 'plan', language));
+    throw new Error(formatFriendlyApiError(err, 'plan', language), { cause: err });
   }
 }
 
@@ -365,7 +366,7 @@ export async function sendChatMessage(
     return { reply: data.reply, timestamp: data.timestamp || new Date().toISOString() };
   } catch (err) {
     if (isRequestCancelled(err)) throw err;
-    throw new Error(formatFriendlyApiError(err, 'chat', language));
+    throw new Error(formatFriendlyApiError(err, 'chat', language), { cause: err });
   }
 }
 
@@ -408,6 +409,6 @@ export async function generateCommunityPlan(
     );
   } catch (err) {
     if (isRequestCancelled(err)) throw err;
-    throw new Error(formatFriendlyApiError(err, 'community', language));
+    throw new Error(formatFriendlyApiError(err, 'community', language), { cause: err });
   }
 }

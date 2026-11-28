@@ -102,68 +102,68 @@ export function ForecastChart({ hourly, language }: ForecastChartProps) {
           const barHeightPct = Math.max(18, Math.round((pt.usAqi / maxAqi) * 100));
 
           return (
-            <motion.button
-              key={pt.time}
-              type="button"
-              role="listitem"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.96 }}
-              onClick={() => setSelectedIndex(idx)}
-              aria-pressed={isSelected}
-              aria-label={`${pt.hourLabel}, AQI ${Math.round(pt.usAqi)}, ${
-                language === 'hi' ? sev.labelHi : sev.labelEn
-              }, PM2.5 ${pt.pm25.toFixed(0)} µg/m³${
-                isBestWindow
-                  ? language === 'hi'
-                    ? ', सबसे सुरक्षित समय'
-                    : ', Best outdoor time'
-                  : ''
-              }`}
-              className={`relative snap-start shrink-0 w-[76px] sm:w-[82px] min-h-[44px] rounded-2xl p-3 flex flex-col items-center justify-between gap-2.5 border transition-all text-center ${
-                isBestWindow
-                  ? 'bg-emerald-500/12 dark:bg-emerald-400/12 border-emerald-400/55 shadow-[0_0_24px_-6px_rgba(52,211,153,0.55)]'
-                  : isSelected
-                    ? 'bg-slate-900/8 dark:bg-white/12 border-sky-400/60 shadow-sm'
-                    : 'cb-glass-subtle hover:border-slate-900/18 dark:hover:border-white/20'
-              }`}
-            >
-              {/* Glowing "Best time" Badge on Best Outdoor Window */}
-              {idx === bestStartIdx && (
-                <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 px-2 py-0.5 text-[9px] font-bold whitespace-nowrap shadow-[0_0_16px_rgba(52,211,153,0.75)]">
-                  <Sparkles className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                  <span>{language === 'hi' ? 'सर्वोत्तम' : 'Best time'}</span>
-                </span>
-              )}
+            <div key={pt.time} role="listitem" className="snap-start shrink-0">
+              <motion.button
+                type="button"
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setSelectedIndex(idx)}
+                aria-pressed={isSelected}
+                aria-label={`${pt.hourLabel}, AQI ${Math.round(pt.usAqi)}, ${
+                  language === 'hi' ? sev.labelHi : sev.labelEn
+                }, PM2.5 ${pt.pm25.toFixed(0)} µg/m³${
+                  isBestWindow
+                    ? language === 'hi'
+                      ? ', सबसे सुरक्षित समय'
+                      : ', Best outdoor time'
+                    : ''
+                }`}
+                className={`relative w-[76px] sm:w-[82px] min-h-[44px] rounded-2xl p-3 flex flex-col items-center justify-between gap-2.5 border transition-all text-center ${
+                  isBestWindow
+                    ? 'bg-emerald-500/12 dark:bg-emerald-400/12 border-emerald-400/55 shadow-[0_0_24px_-6px_rgba(52,211,153,0.55)]'
+                    : isSelected
+                      ? 'bg-slate-900/8 dark:bg-white/12 border-sky-400/60 shadow-sm'
+                      : 'cb-glass-subtle hover:border-slate-900/18 dark:hover:border-white/20'
+                }`}
+              >
+                {/* Glowing "Best time" Badge on Best Outdoor Window */}
+                {idx === bestStartIdx && (
+                  <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 px-2 py-0.5 text-[9px] font-bold whitespace-nowrap shadow-[0_0_16px_rgba(52,211,153,0.75)]">
+                    <Sparkles className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                    <span>{language === 'hi' ? 'सर्वोत्तम' : 'Best time'}</span>
+                  </span>
+                )}
 
-              <span className="text-[11px] font-semibold font-mono-tabular text-slate-600 dark:text-slate-300">
-                {idx === 0 ? (language === 'hi' ? 'अभी' : 'Now') : pt.hourLabel}
-              </span>
-
-              {/* Mini vertical AQI severity bar */}
-              <div className="h-11 w-2.5 rounded-full bg-slate-900/8 dark:bg-white/10 overflow-hidden flex items-end">
-                <motion.div
-                  initial={{ scaleY: 0 }}
-                  animate={{ scaleY: barHeightPct / 100 }}
-                  transition={{ duration: 0.45, delay: Math.min(idx * 0.02, 0.35) }}
-                  style={{
-                    transformOrigin: 'bottom center',
-                    backgroundColor: sev.gaugeColor,
-                  }}
-                  className="w-full h-full rounded-full"
-                />
-              </div>
-
-              <div className="space-y-0.5">
-                <span className="block font-number text-base font-bold text-slate-900 dark:text-white leading-none">
-                  {Math.round(pt.usAqi)}
+                <span className="text-[11px] font-semibold font-mono-tabular text-slate-600 dark:text-slate-300">
+                  {idx === 0 ? (language === 'hi' ? 'अभी' : 'Now') : pt.hourLabel}
                 </span>
-                <span
-                  className={`block text-[10px] font-semibold truncate max-w-[64px] ${sev.textClass}`}
-                >
-                  {language === 'hi' ? sev.labelHi.split(' ')[0] : sev.labelEn}
-                </span>
-              </div>
-            </motion.button>
+
+                {/* Mini vertical AQI severity bar */}
+                <div className="h-11 w-2.5 rounded-full bg-slate-900/8 dark:bg-white/10 overflow-hidden flex items-end">
+                  <motion.div
+                    initial={{ scaleY: 0 }}
+                    animate={{ scaleY: barHeightPct / 100 }}
+                    transition={{ duration: 0.45, delay: Math.min(idx * 0.02, 0.35) }}
+                    style={{
+                      transformOrigin: 'bottom center',
+                      backgroundColor: sev.gaugeColor,
+                    }}
+                    className="w-full h-full rounded-full"
+                  />
+                </div>
+
+                <div className="space-y-0.5">
+                  <span className="block font-number text-base font-bold text-slate-900 dark:text-white leading-none">
+                    {Math.round(pt.usAqi)}
+                  </span>
+                  <span
+                    className={`block text-[10px] font-semibold truncate max-w-[64px] ${sev.textClass}`}
+                  >
+                    {language === 'hi' ? sev.labelHi.split(' ')[0] : sev.labelEn}
+                  </span>
+                </div>
+              </motion.button>
+            </div>
           );
         })}
       </div>
