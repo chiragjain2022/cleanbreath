@@ -1,47 +1,41 @@
-import { useEffect, useState } from 'react';
-import { STORAGE_KEYS } from '../constants';
+/**
+ * @fileoverview Manages persisted WCAG readability preferences (Large Text and High-Contrast Mode)
+ * and synchronises them onto the root `<html>` element's class list.
+ */
+
+import { useEffect } from 'react';
+
+import { STORAGE_KEYS } from '@/constants';
+
+import { useLocalStorage } from './useLocalStorage';
+
+/** Contract returned by `useAccessibilityPrefs`. */
+export interface AccessibilityPrefsState {
+  readonly largeText: boolean;
+  readonly setLargeText: (next: boolean | ((previous: boolean) => boolean)) => void;
+  readonly highContrast: boolean;
+  readonly setHighContrast: (next: boolean | ((previous: boolean) => boolean)) => void;
+}
 
 /**
- * Manages persisted WCAG readability preferences (Large Text and High-Contrast Mode)
- * and reflects them on the root documentElement classList.
+ * Persists and applies Large Text (`large-text`) and High Contrast (`high-contrast`)
+ * document preferences for WCAG 2.2 AA accessibility support.
+ *
+ * @returns Readability preference flags and their state setters.
  */
-export function useAccessibilityPrefs() {
-  const [largeText, setLargeText] = useState<boolean>(() => {
-    try {
-      return typeof window !== 'undefined'
-        ? window.localStorage.getItem(STORAGE_KEYS.largeText) === 'true'
-        : false;
-    } catch {
-      return false;
-    }
-  });
-
-  const [highContrast, setHighContrast] = useState<boolean>(() => {
-    try {
-      return typeof window !== 'undefined'
-        ? window.localStorage.getItem(STORAGE_KEYS.highContrast) === 'true'
-        : false;
-    } catch {
-      return false;
-    }
-  });
+export function useAccessibilityPrefs(): AccessibilityPrefsState {
+  const [largeText, setLargeText] = useLocalStorage<boolean>(STORAGE_KEYS.largeText, false);
+  const [highContrast, setHighContrast] = useLocalStorage<boolean>(
+    STORAGE_KEYS.highContrast,
+    false
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('large-text', largeText);
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.largeText, String(largeText));
-    } catch {
-      // Ignore storage failures in restricted contexts
-    }
   }, [largeText]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('high-contrast', highContrast);
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.highContrast, String(highContrast));
-    } catch {
-      // Ignore storage failures in restricted contexts
-    }
   }, [highContrast]);
 
   return {

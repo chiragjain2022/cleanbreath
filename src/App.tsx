@@ -1,233 +1,225 @@
-import {
+/**
+ * @fileoverview CleanBreath root application shell composing context providers,
+ * lazy-loaded feature views, per-page error boundaries, and persistent chrome.
+ */
+
+import { WifiOff } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import React, {
   lazy,
+  type MouseEvent,
   Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type MouseEvent,
 } from 'react';
-import { flushSync } from 'react-dom';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+
+import { LandingScreen, OnboardingWizard } from '@/components/features/onboarding';
+import { EmergencyBanner, PlanDashboard } from '@/components/features/plan';
 import {
-  BarChart3,
-  BookOpen,
-  CheckSquare,
-  ClipboardList,
-  Contrast,
-  ExternalLink,
-  MapPin,
-  MessageSquare,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  RefreshCw,
-  SlidersHorizontal,
-  Sun,
-  Type as TypeIcon,
-  Users,
-  WifiOff,
-} from 'lucide-react';
+  AppFooter,
+  AppHeader,
+  AppSidebar,
+  AtmosphereBackground,
+  buildPrimaryNavItems,
+  MobileBottomNav,
+} from '@/components/layout';
+import {
+  ButtonRippleLayer,
+  ErrorBoundary,
+  PageLoadingSkeleton,
+  ToastProvider,
+  useToast,
+} from '@/components/ui';
+import { AQI_THRESHOLDS, DEMO_PROFILE, STORAGE_KEYS } from '@/constants';
+import { CleanBreathProvider, useCleanBreath } from '@/context';
+import {
+  safeReadLocalStorage,
+  safeWriteLocalStorage,
+  useAirQualityAndPlan,
+  useTrackerState,
+} from '@/hooks';
+import { getCopy } from '@/i18n';
 import type {
-  AirQualityData,
   ChatMessage,
-  CleanBreathPlan,
   CommunityPlan,
   Language,
   LocationProfile,
   TabId,
-  TrackerState,
   UserProfile,
-} from './types';
-import {
-  calculateTrackerStats,
-  DEMO_PROFILE,
-  extractAllActions,
-  getAqiSeverity,
-  getTodayDateKey,
-} from './utils/airQuality';
-import {
-  createManualAirQuality,
-  fetchLiveAirQuality,
-  generateCleanBreathPlan,
-  isRequestCancelled,
-} from './services/api';
-import {
-  buildAqiCacheKey,
-  buildPlanCacheKey,
-  clearAllCleanBreathStorage,
-  readCache,
-  readLatestCachedValue,
-  STORAGE_KEYS,
-  writeCache,
-} from './utils/cache';
-import { getCopy } from './utils/i18n';
-import { OnboardingWizard } from './components/OnboardingWizard';
-import { EmergencyBanner } from './components/EmergencyBanner';
-import { PlanDashboard } from './components/PlanDashboard';
-import { AtmosphereBackground } from './components/AtmosphereBackground';
-import { CleanBreathLogoMark } from './components/VisualPrimitives';
-import { LandingScreen } from './components/LandingScreen';
-import { ButtonRippleLayer, ToastProvider, useToast } from './components/ToastSystem';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { computeDailyScore } from './utils/impactAnalytics';
-import { formatHouseholdSummary } from './utils/profileValidation';
-import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { useAccessibilityPrefs } from './hooks/useAccessibilityPrefs';
+} from '@/types';
+import { clearAllCleanBreathStorage } from '@/utils/cache';
+import { logger } from '@/utils/logger';
+import { runCircularThemeTransition } from '@/utils/themeTransition';
 
 const ImpactPage = lazy(() =>
-  import('./components/ImpactPage').then((m) => ({ default: m.ImpactPage }))
+  import('@/components/features/impact/ImpactPage').then((module) => ({
+    default: module.ImpactPage,
+  }))
 );
 const AskCleanBreath = lazy(() =>
-  import('./components/AskCleanBreath').then((m) => ({ default: m.AskCleanBreath }))
+  import('@/components/features/chat/AskCleanBreath').then((module) => ({
+    default: module.AskCleanBreath,
+  }))
 );
 const ImpactTracker = lazy(() =>
-  import('./components/ImpactTracker').then((m) => ({ default: m.ImpactTracker }))
+  import('@/components/features/impact/ImpactTracker').then((module) => ({
+    default: module.ImpactTracker,
+  }))
 );
 const CommunityMode = lazy(() =>
-  import('./components/CommunityMode').then((m) => ({ default: m.CommunityMode }))
+  import('@/components/features/community/CommunityMode').then((module) => ({
+    default: module.CommunityMode,
+  }))
 );
 const AboutMethodologyPage = lazy(() =>
-  import('./components/AboutMethodologyPage').then((m) => ({
-    default: m.AboutMethodologyPage,
+  import('@/components/features/about/AboutMethodologyPage').then((module) => ({
+    default: module.AboutMethodologyPage,
   }))
 );
 const ManualAqiModal = lazy(() =>
-  import('./components/ManualAqiModal').then((m) => ({ default: m.ManualAqiModal }))
+  import('@/components/features/plan/ManualAqiModal').then((module) => ({
+    default: module.ManualAqiModal,
+  }))
 );
 
 const VALID_TABS: readonly TabId[] = ['plan', 'chat', 'tracker', 'impact', 'community', 'about'];
 
 function readTabFromHash(): TabId {
-  if (typeof window === 'undefined') return 'plan';
+  if (typeof window === 'undefined') {
+    return 'plan';
+  }
   const hash = window.location.hash.replace(/^#/, '').trim().toLowerCase() as TabId;
   return VALID_TABS.includes(hash) ? hash : 'plan';
 }
 
-function readJson<T>(key: string): T | null {
+function hasSavedOnboardingDraft(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : null;
-  } catch {
-    return null;
+    return Boolean(window.sessionStorage.getItem(STORAGE_KEYS.onboardingDraft));
+  } catch (storageError: unknown) {
+    logger.warn('App', 'Unable to inspect onboarding draft sessionStorage', {
+      reason: storageError instanceof Error ? storageError.message : String(storageError),
+    });
+    return false;
   }
 }
 
-function TabLoadingFallback() {
-  return (
-    <div className="space-y-4" aria-busy="true">
-      <div className="cb-card p-6 space-y-3">
-        <div className="cb-shimmer h-6 w-48 rounded-lg" />
-        <div className="cb-shimmer h-4 w-72 max-w-full rounded-lg" />
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="cb-card p-5 space-y-3">
-          <div className="cb-shimmer h-40 w-full rounded-2xl" />
-        </div>
-        <div className="cb-card p-5 space-y-3">
-          <div className="cb-shimmer h-40 w-full rounded-2xl" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export default function App() {
+/**
+ * Top-level CleanBreath component wrapping motion, context, toast notifications, and ripple effects.
+ */
+export default function App(): React.ReactElement {
   return (
     <MotionConfig reducedMotion="user">
-      <ToastProvider>
-        <ButtonRippleLayer />
-        <AppContent />
-      </ToastProvider>
+      <CleanBreathProvider>
+        <ToastProvider>
+          <ButtonRippleLayer />
+          <AppShell />
+        </ToastProvider>
+      </CleanBreathProvider>
     </MotionConfig>
   );
 }
 
-function AppContent() {
+function AppShell(): React.ReactElement {
   const { showToast } = useToast();
-  const autostart = useMemo(() => {
-    if (typeof window === 'undefined') return false;
+  const {
+    language,
+    setLanguage,
+    theme,
+    setTheme,
+    largeText,
+    setLargeText,
+    highContrast,
+    setHighContrast,
+    isOnline,
+  } = useCleanBreath();
+
+  const isDarkMode = theme === 'dark';
+  const isOffline = !isOnline;
+
+  const isAutostart = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   }, []);
 
   const [profile, setProfile] = useState<UserProfile | null>(() => {
-    const saved = readJson<UserProfile>(STORAGE_KEYS.profile);
-    if (saved) return saved;
-    if (autostart) return DEMO_PROFILE;
-    return null;
+    const saved = safeReadLocalStorage<UserProfile | null>(STORAGE_KEYS.profile, null);
+    return saved ?? (isAutostart ? DEMO_PROFILE : null);
   });
 
-  const [editingProfile, setEditingProfile] = useState(false);
-  const [showLanding, setShowLanding] = useState<boolean>(() => {
-    if (profile || autostart) return false;
-    try {
-      if (typeof window !== 'undefined' && window.sessionStorage.getItem(STORAGE_KEYS.onboardingDraft)) {
-        return false;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return true;
-  });
-  const [detectedLandingLocation, setDetectedLandingLocation] = useState<LocationProfile | null>(null);
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [isLandingVisible, setIsLandingVisible] = useState<boolean>(
+    () => !profile && !isAutostart && !hasSavedOnboardingDraft()
+  );
+  const [detectedLandingLocation, setDetectedLandingLocation] =
+    useState<LocationProfile | null>(null);
   const [activeTab, setActiveTabState] = useState<TabId>(() => readTabFromHash());
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const isOffline = useOnlineStatus();
-  const { largeText, setLargeText, highContrast, setHighContrast } = useAccessibilityPrefs();
-
-  const [language, setLanguage] = useState<Language>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.lang);
-    return saved === 'hi' ? 'hi' : 'en';
-  });
-
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    return localStorage.getItem(STORAGE_KEYS.theme) === 'dark';
-  });
-
-  const [trackerState, setTrackerState] = useState<TrackerState>(() => {
-    const saved = readJson<TrackerState>(STORAGE_KEYS.tracker);
-    return saved && saved.history ? saved : { history: {} };
-  });
-
-  const [airQuality, setAirQuality] = useState<AirQualityData | null>(null);
-  const [aqiLoading, setAqiLoading] = useState(false);
-  const [aqiError, setAqiError] = useState<string | null>(null);
-
-  const [plan, setPlan] = useState<CleanBreathPlan | null>(null);
-  const [planLoading, setPlanLoading] = useState(false);
-  const [planError, setPlanError] = useState<string | null>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [hasSymptomEmergency, setHasSymptomEmergency] = useState(false);
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
-    const saved = readJson<ChatMessage[]>(STORAGE_KEYS.cachedChat);
+    const saved = safeReadLocalStorage<ChatMessage[]>(STORAGE_KEYS.cachedChat, []);
     return Array.isArray(saved) ? saved.slice(-40) : [];
   });
-  const [symptomEmergency, setSymptomEmergency] = useState(false);
   const [communityPlan, setCommunityPlan] = useState<CommunityPlan | null>(() =>
-    readJson<CommunityPlan>(STORAGE_KEYS.cachedCommunity)
+    safeReadLocalStorage<CommunityPlan | null>(STORAGE_KEYS.cachedCommunity, null)
   );
-  const [manualModalOpen, setManualModalOpen] = useState(false);
 
-  const aqiAbortRef = useRef<AbortController | null>(null);
-  const planAbortRef = useRef<AbortController | null>(null);
   const initialHydratedRef = useRef(false);
 
-  const setActiveTab = useCallback((tab: TabId) => {
+  const handlePlanUpdatedToast = useCallback(
+    (targetLang: Language): void => {
+      showToast(targetLang === 'hi' ? 'योजना अपडेट हो गई' : 'Plan updated', 'success');
+    },
+    [showToast]
+  );
+
+  const {
+    airQuality,
+    isAqiLoading,
+    aqiError,
+    plan,
+    isPlanLoading,
+    planError,
+    requestPlan,
+    loadLiveAqiAndPlan,
+    applyManualAqi,
+    resetAll: resetAqiAndPlan,
+  } = useAirQualityAndPlan(handlePlanUpdatedToast);
+
+  const {
+    allActions,
+    completedToday,
+    trackerStats,
+    effectiveTrackerState,
+    toggleAction,
+    resetTracker,
+  } = useTrackerState(plan, airQuality?.pm25 ?? 90);
+
+  const setActiveTab = useCallback((tab: TabId): void => {
     setActiveTabState(tab);
     if (typeof window !== 'undefined' && window.location.hash !== `#${tab}`) {
       try {
         window.history.pushState(null, '', `#${tab}`);
-      } catch {
+      } catch (historyError: unknown) {
+        logger.warn('App', 'history.pushState unavailable; falling back to location.hash', {
+          reason: historyError instanceof Error ? historyError.message : String(historyError),
+        });
         window.location.hash = `#${tab}`;
       }
     }
   }, []);
 
-  // Support browser Back / Forward navigation across tabs
   useEffect(() => {
-    const syncHash = () => {
-      setActiveTabState(readTabFromHash());
-    };
+    const syncHash = (): void => setActiveTabState(readTabFromHash());
     window.addEventListener('hashchange', syncHash);
     window.addEventListener('popstate', syncHash);
     return () => {
@@ -236,996 +228,330 @@ function AppContent() {
     };
   }, []);
 
-  // Cancel any in-flight network requests on unmount
   useEffect(() => {
-    return () => {
-      aqiAbortRef.current?.abort();
-      planAbortRef.current?.abort();
-    };
-  }, []);
-
-  // Sync dark mode class on <html>
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    localStorage.setItem(STORAGE_KEYS.theme, darkMode ? 'dark' : 'light');
-  }, [darkMode]);
-
-  useEffect(() => {
-    document.documentElement.lang = language;
-    localStorage.setItem(STORAGE_KEYS.lang, language);
-  }, [language]);
-
-  // Tracker state persisted via trackerStateWithTodayScore effect below
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.cachedChat, JSON.stringify(chatMessages.slice(-40)));
-    } catch {
-      // Ignore storage quota errors
-    }
+    safeWriteLocalStorage(STORAGE_KEYS.cachedChat, chatMessages.slice(-40));
   }, [chatMessages]);
 
   useEffect(() => {
+    if (communityPlan) {
+      safeWriteLocalStorage(STORAGE_KEYS.cachedCommunity, communityPlan);
+      return;
+    }
     try {
-      if (communityPlan) {
-        localStorage.setItem(STORAGE_KEYS.cachedCommunity, JSON.stringify(communityPlan));
-      } else {
-        localStorage.removeItem(STORAGE_KEYS.cachedCommunity);
-      }
-    } catch {
-      // Ignore storage quota errors
+      window.localStorage.removeItem(STORAGE_KEYS.cachedCommunity);
+    } catch (storageError: unknown) {
+      logger.warn('App', 'Unable to clear cached community plan', {
+        reason: storageError instanceof Error ? storageError.message : String(storageError),
+      });
     }
   }, [communityPlan]);
 
-  const handleToggleDarkMode = useCallback(
-    (event?: MouseEvent<HTMLButtonElement>) => {
-      const next = !darkMode;
-      const doc = document as Document & {
-        startViewTransition?: (cb: () => void) => { ready: Promise<void> };
-      };
-      const prefersReduced =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-      if (
-        typeof window === 'undefined' ||
-        prefersReduced ||
-        typeof doc.startViewTransition !== 'function'
-      ) {
-        setDarkMode(next);
-        return;
-      }
-
-      const btnRect = event?.currentTarget?.getBoundingClientRect();
-      const x =
-        event && event.clientX > 0
-          ? event.clientX
-          : btnRect
-            ? btnRect.left + btnRect.width / 2
-            : window.innerWidth - 40;
-      const y =
-        event && event.clientY > 0
-          ? event.clientY
-          : btnRect
-            ? btnRect.top + btnRect.height / 2
-            : 28;
-      const maxRadius = Math.hypot(
-        Math.max(x, window.innerWidth - x),
-        Math.max(y, window.innerHeight - y)
-      );
-
-      const root = document.documentElement;
-      root.style.setProperty('--cb-reveal-x', `${Math.round(x)}px`);
-      root.style.setProperty('--cb-reveal-y', `${Math.round(y)}px`);
-      root.style.setProperty('--cb-reveal-r', `${Math.ceil(maxRadius)}px`);
-
-      try {
-        const transition = doc.startViewTransition(() => {
-          flushSync(() => {
-            setDarkMode(next);
-          });
-          root.classList.toggle('dark', next);
-        }) as { ready?: Promise<void>; finished?: Promise<void> } | undefined;
-        transition?.ready?.catch(() => {});
-        transition?.finished?.catch(() => {});
-      } catch {
-        setDarkMode(next);
-      }
-    },
-    [darkMode]
-  );
-
-  const requestPlan = useCallback(
-    async (
-      targetProfile: UserProfile,
-      targetAqi: AirQualityData,
-      targetLang: Language,
-      forceRefresh = false
-    ) => {
-      const cacheKey = buildPlanCacheKey(targetProfile, targetAqi, targetLang);
-
-      if (!forceRefresh) {
-        const cached = readCache<CleanBreathPlan>(STORAGE_KEYS.cachedPlan, cacheKey);
-        if (cached) {
-          setPlan(cached.data);
-          setPlanError(null);
-          setPlanLoading(false);
-          return;
-        }
-      }
-
-      // If offline, restore last saved plan instead of failing immediately
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        const fallback =
-          readCache<CleanBreathPlan>(STORAGE_KEYS.cachedPlan, cacheKey, { allowStale: true })
-            ?.data ?? readLatestCachedValue<CleanBreathPlan>(STORAGE_KEYS.cachedPlan)?.data;
-        if (fallback) {
-          setPlan(fallback);
-          setPlanError(null);
-          setPlanLoading(false);
-          return;
-        }
-      }
-
-      planAbortRef.current?.abort();
-      const controller = new AbortController();
-      planAbortRef.current = controller;
-
-      setPlanLoading(true);
-      setPlanError(null);
-      try {
-        const generated = await generateCleanBreathPlan(
-          targetProfile,
-          targetAqi,
-          targetLang,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-        setPlan(generated);
-        writeCache(STORAGE_KEYS.cachedPlan, cacheKey, generated);
-        showToast(
-          targetLang === 'hi' ? 'योजना अपडेट हो गई' : 'Plan updated',
-          'success'
-        );
-      } catch (err) {
-        if (isRequestCancelled(err)) return;
-        const staleFallback =
-          readCache<CleanBreathPlan>(STORAGE_KEYS.cachedPlan, cacheKey, { allowStale: true })
-            ?.data ?? readLatestCachedValue<CleanBreathPlan>(STORAGE_KEYS.cachedPlan)?.data;
-        if (staleFallback) {
-          setPlan((prev) => prev ?? staleFallback);
-        }
-        setPlanError(
-          err instanceof Error
-            ? err.message
-            : targetLang === 'hi'
-              ? 'अभी CleanBreath योजना तैयार नहीं हो सकी। कृपया फिर से कोशिश करें।'
-              : 'Could not generate your CleanBreath plan right now.'
-        );
-      } finally {
-        if (planAbortRef.current === controller) {
-          setPlanLoading(false);
-        }
-      }
-    },
-    [showToast]
-  );
-
-  const loadLiveAqiAndPlan = useCallback(
-    async (targetProfile: UserProfile, targetLang: Language, forceRefresh = false) => {
-      const aqiKey = buildAqiCacheKey(
-        targetProfile.location.latitude,
-        targetProfile.location.longitude
-      );
-
-      if (!forceRefresh) {
-        const cachedAqi = readCache<AirQualityData>(STORAGE_KEYS.cachedAqi, aqiKey);
-        if (cachedAqi) {
-          setAirQuality(cachedAqi.data);
-          setAqiError(null);
-          setAqiLoading(false);
-          await requestPlan(targetProfile, cachedAqi.data, targetLang, false);
-          return;
-        }
-      }
-
-      // If offline, display last cached AQI + plan instead of throwing
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        const offlineAqi =
-          readCache<AirQualityData>(STORAGE_KEYS.cachedAqi, aqiKey, { allowStale: true })?.data ??
-          readLatestCachedValue<AirQualityData>(STORAGE_KEYS.cachedAqi)?.data;
-        if (offlineAqi) {
-          setAirQuality(offlineAqi);
-          setAqiLoading(false);
-          setAqiError(null);
-          await requestPlan(targetProfile, offlineAqi, targetLang, false);
-          return;
-        }
-      }
-
-      aqiAbortRef.current?.abort();
-      const controller = new AbortController();
-      aqiAbortRef.current = controller;
-
-      setAqiLoading(true);
-      setAqiError(null);
-      try {
-        const liveData = await fetchLiveAirQuality(
-          targetProfile.location.latitude,
-          targetProfile.location.longitude,
-          targetLang,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-        setAirQuality(liveData);
-        writeCache(STORAGE_KEYS.cachedAqi, aqiKey, liveData);
-        setAqiLoading(false);
-        await requestPlan(targetProfile, liveData, targetLang, forceRefresh);
-      } catch (err) {
-        if (isRequestCancelled(err)) return;
-        const staleAqi =
-          readCache<AirQualityData>(STORAGE_KEYS.cachedAqi, aqiKey, { allowStale: true })?.data ??
-          readLatestCachedValue<AirQualityData>(STORAGE_KEYS.cachedAqi)?.data;
-        if (staleAqi) {
-          setAirQuality((prev) => prev ?? staleAqi);
-          const stalePlan = readLatestCachedValue<CleanBreathPlan>(STORAGE_KEYS.cachedPlan)?.data;
-          if (stalePlan) {
-            setPlan((prev) => prev ?? stalePlan);
-          }
-        }
-        setAqiLoading(false);
-        setAqiError(
-          err instanceof Error
-            ? err.message
-            : targetLang === 'hi'
-              ? 'Open-Meteo से लाइव वायु गुणवत्ता डेटा लोड नहीं हो सका।'
-              : 'Failed to load live Open-Meteo air quality data.'
-        );
-      }
-    },
-    [requestPlan]
-  );
-
-  // Initial load once a profile exists
   useEffect(() => {
     if (profile && !initialHydratedRef.current) {
       initialHydratedRef.current = true;
-      loadLiveAqiAndPlan(profile, language, false);
+      void loadLiveAqiAndPlan(profile, language, false);
     }
   }, [profile, language, loadLiveAqiAndPlan]);
 
-  const handleProfileComplete = (nextProfile: UserProfile) => {
-    initialHydratedRef.current = true;
-    setProfile(nextProfile);
-    setEditingProfile(false);
-    try {
-      localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(nextProfile));
-    } catch {
-      // Ignore storage quota errors
-    }
-    setPlan(null);
-    setAirQuality(null);
-    setActiveTab('plan');
-    loadLiveAqiAndPlan(nextProfile, language, false);
-  };
+  const handleToggleDarkMode = useCallback(
+    (event?: MouseEvent<HTMLButtonElement>): void => {
+      runCircularThemeTransition(
+        !isDarkMode,
+        (nextIsDark) => setTheme(nextIsDark ? 'dark' : 'light'),
+        event
+      );
+    },
+    [isDarkMode, setTheme]
+  );
 
-  const handleManualAqiSubmit = (aqiVal: number, pm25Val?: number) => {
-    const manual = createManualAirQuality(aqiVal, pm25Val);
-    setAirQuality(manual);
-    setAqiError(null);
-    setManualModalOpen(false);
-    if (profile) {
-      const aqiKey = buildAqiCacheKey(profile.location.latitude, profile.location.longitude);
-      writeCache(STORAGE_KEYS.cachedAqi, aqiKey, manual);
-      requestPlan(profile, manual, language, true);
-    }
-  };
+  const handleLanguageChange = useCallback(
+    (nextLang: Language): void => {
+      if (nextLang === language) {
+        return;
+      }
+      setLanguage(nextLang);
+      if (profile && airQuality && (!plan || plan.language !== nextLang)) {
+        void requestPlan(profile, airQuality, nextLang, false);
+      }
+    },
+    [airQuality, language, plan, profile, requestPlan, setLanguage]
+  );
 
-  const handleToggleAction = useCallback((actionId: string) => {
-    const todayKey = getTodayDateKey();
-    setTrackerState((prev) => {
-      const current = prev.history[todayKey] ?? [];
-      const exists = current.includes(actionId);
-      const updated = exists
-        ? current.filter((id) => id !== actionId)
-        : [...current, actionId];
-      return {
-        ...prev,
-        history: {
-          ...prev.history,
-          [todayKey]: updated,
-        },
-      };
-    });
-  }, []);
+  const handleProfileComplete = useCallback(
+    (nextProfile: UserProfile): void => {
+      initialHydratedRef.current = true;
+      setProfile(nextProfile);
+      setIsEditingProfile(false);
+      safeWriteLocalStorage(STORAGE_KEYS.profile, nextProfile);
+      resetAqiAndPlan();
+      setActiveTab('plan');
+      void loadLiveAqiAndPlan(nextProfile, language, false);
+    },
+    [language, loadLiveAqiAndPlan, resetAqiAndPlan, setActiveTab]
+  );
 
-  const handleLanguageChange = (nextLang: Language) => {
-    if (nextLang === language) return;
-    setLanguage(nextLang);
-    if (profile && airQuality && (!plan || plan.language !== nextLang)) {
-      requestPlan(profile, airQuality, nextLang, false);
-    }
-  };
+  const handleManualAqiSubmit = useCallback(
+    (aqiValue: number, pm25Value?: number): void => {
+      setIsManualModalOpen(false);
+      applyManualAqi(aqiValue, pm25Value, profile, language);
+    },
+    [applyManualAqi, language, profile]
+  );
 
-  const handleClearAllData = useCallback(() => {
-    aqiAbortRef.current?.abort();
-    planAbortRef.current?.abort();
+  const handleClearAllData = useCallback((): void => {
+    resetAqiAndPlan();
+    resetTracker();
     clearAllCleanBreathStorage();
     initialHydratedRef.current = false;
     setProfile(null);
-    setEditingProfile(false);
-    setAirQuality(null);
-    setAqiError(null);
-    setPlan(null);
-    setPlanError(null);
+    setIsEditingProfile(false);
     setChatMessages([]);
     setCommunityPlan(null);
-    setTrackerState({ history: {} });
-    setSymptomEmergency(false);
-    setShowLanding(true);
+    setHasSymptomEmergency(false);
+    setIsLandingVisible(true);
     setActiveTabState('plan');
     if (typeof window !== 'undefined' && window.location.hash) {
       try {
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      } catch {
-        // Ignore history restriction
+      } catch (historyError: unknown) {
+        logger.warn('App', 'Unable to clear URL hash after data reset', {
+          reason: historyError instanceof Error ? historyError.message : String(historyError),
+        });
       }
     }
     showToast(getCopy(language).about.clearDataDone, 'info');
-  }, [language, showToast]);
+  }, [language, resetAqiAndPlan, resetTracker, showToast]);
+
+  if (!profile && isLandingVisible) {
+    return (
+      <ErrorBoundary scopeName="LandingScreen" language={language}>
+        <LandingScreen
+          language={language}
+          darkMode={isDarkMode}
+          onLanguageChange={setLanguage}
+          onToggleDarkMode={handleToggleDarkMode}
+          onStart={(detectedLocation) => {
+            if (detectedLocation) {
+              setDetectedLandingLocation(detectedLocation);
+            }
+            setIsLandingVisible(false);
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!profile || isEditingProfile) {
+    const onboardingInitial: UserProfile =
+      profile ??
+      (detectedLandingLocation
+        ? { ...DEMO_PROFILE, location: detectedLandingLocation }
+        : DEMO_PROFILE);
+    return (
+      <ErrorBoundary scopeName="OnboardingWizard" language={language}>
+        <OnboardingWizard
+          initialProfile={onboardingInitial}
+          language={language}
+          onLanguageChange={setLanguage}
+          onComplete={handleProfileComplete}
+          onCancel={profile ? () => setIsEditingProfile(false) : undefined}
+        />
+      </ErrorBoundary>
+    );
+  }
 
   const copy = getCopy(language);
-  const allActions = useMemo(() => extractAllActions(plan), [plan]);
-  const todayKey = getTodayDateKey();
-  const completedToday = useMemo(
-    () => trackerState.history[todayKey] ?? [],
-    [trackerState.history, todayKey]
-  );
-  const trackerStats = useMemo(
-    () => calculateTrackerStats(allActions, completedToday, airQuality?.pm25 ?? 90),
-    [allActions, completedToday, airQuality?.pm25]
-  );
-
-  // Derive today's estimated CleanBreath score (0-100) without triggering cascading effect renders
-  const effectiveTrackerState = useMemo<TrackerState>(() => {
-    if (allActions.length === 0) return trackerState;
-    const nextScore = computeDailyScore(
-      trackerStats.exposureReducedPct,
-      trackerStats.co2AvoidedKg
-    );
-    if ((trackerState.dailyScores?.[todayKey] ?? -1) === nextScore) {
-      return trackerState;
-    }
-    return {
-      ...trackerState,
-      dailyScores: {
-        ...(trackerState.dailyScores ?? {}),
-        [todayKey]: nextScore,
-      },
-    };
-  }, [allActions.length, todayKey, trackerState, trackerStats.exposureReducedPct, trackerStats.co2AvoidedKg]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.tracker, JSON.stringify(effectiveTrackerState));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [effectiveTrackerState]);
-
-  // Cinematic landing screen before first-time onboarding
-  if (!profile && showLanding) {
-    return (
-      <LandingScreen
-        language={language}
-        darkMode={darkMode}
-        onLanguageChange={setLanguage}
-        onToggleDarkMode={handleToggleDarkMode}
-        onStart={(loc) => {
-          if (loc) setDetectedLandingLocation(loc);
-          setShowLanding(false);
-        }}
-      />
-    );
-  }
-
-  // Onboarding screen
-  if (!profile || editingProfile) {
-    const onboardingInitial: UserProfile = profile
-      ? profile
-      : detectedLandingLocation
-        ? { ...DEMO_PROFILE, location: detectedLandingLocation }
-        : DEMO_PROFILE;
-    return (
-      <OnboardingWizard
-        initialProfile={onboardingInitial}
-        language={language}
-        onLanguageChange={setLanguage}
-        onComplete={handleProfileComplete}
-        onCancel={profile ? () => setEditingProfile(false) : undefined}
-      />
-    );
-  }
-
-  const severity = getAqiSeverity(airQuality?.usAqi ?? 80);
-
-  const navItems: {
-    id: TabId;
-    label: string;
-    mobileLabel: string;
-    icon: typeof ClipboardList;
-  }[] = [
-    {
-      id: 'plan',
-      label: copy.nav.plan,
-      mobileLabel: language === 'hi' ? 'योजना' : 'Plan',
-      icon: ClipboardList,
-    },
-    {
-      id: 'chat',
-      label: language === 'hi' ? 'AI से पूछें' : 'Ask AI',
-      mobileLabel: language === 'hi' ? 'AI पूछें' : 'Ask AI',
-      icon: MessageSquare,
-    },
-    {
-      id: 'tracker',
-      label: copy.nav.tracker,
-      mobileLabel: language === 'hi' ? 'ट्रैकर' : 'Tracker',
-      icon: CheckSquare,
-    },
-    {
-      id: 'impact',
-      label: copy.nav.impact,
-      mobileLabel: language === 'hi' ? 'प्रभाव' : 'Impact',
-      icon: BarChart3,
-    },
-    {
-      id: 'community',
-      label: copy.nav.community,
-      mobileLabel: language === 'hi' ? 'समुदाय' : 'Community',
-      icon: Users,
-    },
-  ];
+  const navItems = buildPrimaryNavItems(language);
 
   return (
     <div className="relative min-h-screen text-slate-900 dark:text-slate-100 transition-colors duration-500 overflow-x-clip">
-        {/* Skip to Main Content link for keyboard & screen-reader users */}
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-xl focus:bg-slate-900 focus:text-white focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:shadow-lg"
-        >
-          {copy.a11y.skipToMain}
-        </a>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-xl focus:bg-slate-900 focus:text-white focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:shadow-lg"
+      >
+        {copy.a11y.skipToMain}
+      </a>
 
-        {/* Animated AQI-reactive Smog Atmosphere */}
-        <AtmosphereBackground aqi={airQuality?.usAqi ?? 140} />
+      <AtmosphereBackground aqi={airQuality?.usAqi ?? 140} />
 
-        <div className="relative z-10 lg:flex lg:min-h-screen">
-          {/* Desktop Collapsible Slim Glass Sidebar */}
-          <aside
-            className={`no-print hidden lg:flex lg:flex-col lg:shrink-0 lg:sticky lg:top-0 lg:h-screen cb-glass-strong border-r cb-divider transition-[width] duration-300 ease-out justify-between ${
-              sidebarCollapsed ? 'lg:w-[82px] px-3 py-5' : 'lg:w-[256px] px-4 py-5'
-            }`}
+      <div className="relative z-10 lg:flex lg:min-h-screen">
+        <AppSidebar
+          profile={profile}
+          language={language}
+          activeTab={activeTab}
+          navItems={navItems}
+          isCollapsed={isSidebarCollapsed}
+          isLargeText={largeText}
+          isHighContrast={highContrast}
+          onToggleCollapse={() => setIsSidebarCollapsed((collapsed) => !collapsed)}
+          onSelectTab={setActiveTab}
+          onEditProfile={() => setIsEditingProfile(true)}
+          onToggleLargeText={() => setLargeText((enabled) => !enabled)}
+          onToggleHighContrast={() => setHighContrast((enabled) => !enabled)}
+        />
+
+        <div className="flex-1 min-w-0 flex flex-col">
+          <AppHeader
+            profile={profile}
+            airQuality={airQuality}
+            language={language}
+            isDarkMode={isDarkMode}
+            isAqiLoading={isAqiLoading}
+            onLanguageChange={handleLanguageChange}
+            onToggleDarkMode={handleToggleDarkMode}
+            onEditProfile={() => setIsEditingProfile(true)}
+            onRefreshAqi={() => void loadLiveAqiAndPlan(profile, language, true)}
+          />
+
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="flex-1 min-w-0 px-3 py-5 sm:px-6 lg:px-8 lg:py-8 pb-28 lg:pb-12 focus:outline-none"
           >
-            <div className="space-y-6">
-              {/* Brand & Collapse Button */}
-              <div
-                className={`flex items-center ${
-                  sidebarCollapsed ? 'flex-col gap-3' : 'justify-between px-1'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-[0_8px_22px_-6px_rgba(52,211,153,0.55)]">
-                    <CleanBreathLogoMark className="h-5 w-5" />
-                  </div>
-                  {!sidebarCollapsed && (
-                    <span className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
-                      {copy.brand}
-                    </span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsed((c) => !c)}
-                  aria-label={sidebarCollapsed ? copy.a11y.expandSidebar : copy.a11y.collapseSidebar}
-                  title={sidebarCollapsed ? copy.a11y.expandSidebar : copy.a11y.collapseSidebar}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-900 dark:hover:text-white transition-colors"
+            <div className="max-w-[1280px] mx-auto space-y-6">
+              {isOffline && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="no-print cb-card border-amber-400/45 bg-amber-500/12 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-100"
                 >
-                  {sidebarCollapsed ? (
-                    <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </button>
-              </div>
+                  <WifiOff
+                    className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <span className="font-bold">{copy.offline.bannerTitle}: </span>
+                    <span>{copy.offline.bannerBody}</span>
+                  </div>
+                </div>
+              )}
 
-              {/* Primary Navigation with Shared-Layout Active Pill */}
-              <nav aria-label={copy.a11y.primaryNav} className="space-y-1.5">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      aria-current={active ? 'page' : undefined}
-                      title={sidebarCollapsed ? item.label : undefined}
-                      className={`relative w-full min-h-[44px] rounded-2xl flex items-center text-sm font-semibold transition-colors whitespace-nowrap ${
-                        sidebarCollapsed ? 'justify-center px-0' : 'gap-3 px-3.5'
-                      } ${
-                        active
-                          ? 'text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-white/5'
-                      }`}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="desktop-nav-pill"
-                          transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                          className="absolute inset-0 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 shadow-[0_8px_22px_-6px_rgba(52,211,153,0.55)]"
+              <EmergencyBanner
+                aqiEmergency={Boolean(
+                  airQuality && airQuality.usAqi >= AQI_THRESHOLDS.EMERGENCY_MIN
+                )}
+                symptomEmergency={hasSymptomEmergency}
+                aqiValue={airQuality?.usAqi}
+                language={language}
+                onDismissSymptom={() => setHasSymptomEmergency(false)}
+              />
+
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeTab}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <ErrorBoundary key={`eb-${activeTab}`} scopeName={`Page:${activeTab}`} language={language}>
+                    <Suspense fallback={<PageLoadingSkeleton />}>
+                      {activeTab === 'plan' && (
+                        <PlanDashboard
+                          profile={profile}
+                          airQuality={airQuality}
+                          aqiLoading={isAqiLoading}
+                          aqiError={aqiError}
+                          plan={plan}
+                          planLoading={isPlanLoading}
+                          planError={planError}
+                          language={language}
+                          completedIds={completedToday}
+                          trackerStats={trackerStats}
+                          onToggleAction={toggleAction}
+                          onRefreshAqi={() => void loadLiveAqiAndPlan(profile, language, true)}
+                          onRetryPlan={() => {
+                            if (airQuality) {
+                              void requestPlan(profile, airQuality, language, true);
+                            } else {
+                              void loadLiveAqiAndPlan(profile, language, true);
+                            }
+                          }}
+                          onOpenManualAqi={() => setIsManualModalOpen(true)}
                         />
                       )}
-                      <Icon className="relative z-10 h-4.5 w-4.5 shrink-0" aria-hidden="true" />
-                      {!sidebarCollapsed && <span className="relative z-10">{item.label}</span>}
-                    </button>
-                  );
-                })}
 
-                <div className="pt-2.5 mt-2.5 border-t cb-divider">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('about')}
-                    aria-current={activeTab === 'about' ? 'page' : undefined}
-                    title={sidebarCollapsed ? copy.nav.about : undefined}
-                    className={`relative w-full min-h-[44px] rounded-2xl flex items-center text-xs font-semibold transition-colors whitespace-nowrap ${
-                      sidebarCollapsed ? 'justify-center px-0' : 'gap-3 px-3.5'
-                    } ${
-                      activeTab === 'about'
-                        ? 'text-white'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-white/5'
-                    }`}
-                  >
-                    {activeTab === 'about' && (
-                      <motion.span
-                        layoutId="desktop-nav-pill"
-                        transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                        className="absolute inset-0 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 shadow-[0_8px_22px_-6px_rgba(52,211,153,0.55)]"
-                      />
-                    )}
-                    <BookOpen className="relative z-10 h-4 w-4 shrink-0" aria-hidden="true" />
-                    {!sidebarCollapsed && (
-                      <span className="relative z-10 truncate">{copy.nav.about}</span>
-                    )}
-                  </button>
-                </div>
-              </nav>
+                      {activeTab === 'impact' && (
+                        <ImpactPage
+                          profile={profile}
+                          airQuality={airQuality}
+                          aqiLoading={isAqiLoading}
+                          trackerState={effectiveTrackerState}
+                          stats={trackerStats}
+                          language={language}
+                          darkMode={isDarkMode}
+                          onGoToTracker={() => setActiveTab('tracker')}
+                        />
+                      )}
 
-              {/* Active Household Profile Summary */}
-              {!sidebarCollapsed ? (
-                <div className="cb-card-sub p-3.5 space-y-2">
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    {language === 'hi' ? 'सक्रिय घर प्रोफ़ाइल' : 'Saved Household'}
-                  </p>
-                  <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {profile.location.name}
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {formatHouseholdSummary(profile.household, language)}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setEditingProfile(true)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-slate-200/80 dark:border-white/10 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{copy.controls.editProfile}</span>
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setEditingProfile(true)}
-                  aria-label={copy.controls.editProfile}
-                  title={copy.controls.editProfile}
-                  className="w-full min-h-[44px] rounded-2xl cb-glass-subtle flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors"
-                >
-                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
+                      {activeTab === 'chat' && (
+                        <AskCleanBreath
+                          profile={profile}
+                          airQuality={airQuality}
+                          language={language}
+                          messages={chatMessages}
+                          onMessagesChange={setChatMessages}
+                          onEmergencyDetected={() => setHasSymptomEmergency(true)}
+                        />
+                      )}
+
+                      {activeTab === 'tracker' && (
+                        <ImpactTracker
+                          actions={allActions}
+                          trackerState={effectiveTrackerState}
+                          stats={trackerStats}
+                          language={language}
+                          onToggleAction={toggleAction}
+                          onGoToPlan={() => setActiveTab('plan')}
+                        />
+                      )}
+
+                      {activeTab === 'community' && (
+                        <CommunityMode
+                          profile={profile}
+                          airQuality={airQuality}
+                          language={language}
+                          communityPlan={communityPlan}
+                          onCommunityPlanChange={setCommunityPlan}
+                        />
+                      )}
+
+                      {activeTab === 'about' && (
+                        <AboutMethodologyPage
+                          language={language}
+                          onGoToPlan={() => setActiveTab('plan')}
+                          onClearData={handleClearAllData}
+                        />
+                      )}
+                    </Suspense>
+                  </ErrorBoundary>
+                </motion.div>
+              </AnimatePresence>
+
+              <AppFooter language={language} onOpenAbout={() => setActiveTab('about')} />
             </div>
-
-            {/* Sidebar Accessibility Footer (Large Text & High-Contrast Mode) */}
-            <div className="pt-4 border-t cb-divider space-y-2">
-              <button
-                type="button"
-                onClick={() => setLargeText((v) => !v)}
-                aria-pressed={largeText}
-                aria-label={copy.controls.largeText}
-                title={copy.controls.largeText}
-                className={`w-full min-h-[44px] rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all ${
-                  largeText
-                    ? 'bg-emerald-500 border-emerald-400 text-white shadow-sm'
-                    : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-white/10'
-                }`}
-              >
-                <TypeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {!sidebarCollapsed && <span>{copy.controls.largeText} (A+)</span>}
-              </button>
-              <button
-                type="button"
-                onClick={() => setHighContrast((v) => !v)}
-                aria-pressed={highContrast}
-                aria-label={copy.controls.highContrast}
-                title={copy.controls.highContrast}
-                className={`w-full min-h-[44px] rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all ${
-                  highContrast
-                    ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-950 shadow-sm'
-                    : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-white/10'
-                }`}
-              >
-                <Contrast className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {!sidebarCollapsed && <span>{copy.controls.highContrast}</span>}
-              </button>
-            </div>
-          </aside>
-
-          {/* Main Column: Sticky Glass Top Bar + Content Viewport */}
-          <div className="flex-1 min-w-0 flex flex-col">
-            <header className="no-print sticky top-0 z-30 h-14 lg:h-16 px-3 sm:px-6 lg:px-8 cb-glass-strong border-b cb-divider flex items-center justify-between gap-2">
-              {/* Left: Brand Logo Mark + Location Pill */}
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <div className="lg:hidden flex items-center gap-2 shrink-0">
-                  <div className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white shadow-sm">
-                    <CleanBreathLogoMark className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
-                  </div>
-                  <span className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                    {copy.brand}
-                  </span>
-                </div>
-
-                <div className="hidden sm:flex items-center gap-2 min-w-0">
-                  <span className="lg:hidden text-slate-300 dark:text-white/20 shrink-0" aria-hidden="true">
-                    /
-                  </span>
-                  <MapPin
-                    className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
-                    {profile.location.name}
-                  </span>
-                  {airQuality && (
-                    <span
-                      className={`hidden lg:inline-flex items-center gap-1.5 rounded-full bg-slate-900/5 dark:bg-white/10 px-2.5 py-0.5 text-xs font-semibold font-mono-tabular whitespace-nowrap ${severity.textClass}`}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: severity.accentHex }}
-                        aria-hidden="true"
-                      />
-                      <span>
-                        AQI {Math.round(airQuality.usAqi)} ·{' '}
-                        {language === 'hi' ? severity.labelHi : severity.labelEn}
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Right: EN/हिं Switcher, Dark/Light Toggle, Refresh Button */}
-              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                {/* Language Switcher (EN / हिं) */}
-                <div
-                  role="group"
-                  aria-label={copy.a11y.languageSwitcher}
-                  className="cb-glass-subtle inline-flex rounded-full p-0.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleLanguageChange('en')}
-                    aria-pressed={language === 'en'}
-                    className={`min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] px-2 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-bold transition-all ${
-                      language === 'en'
-                        ? 'bg-gradient-to-r from-emerald-500 to-sky-500 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    EN
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLanguageChange('hi')}
-                    aria-pressed={language === 'hi'}
-                    className={`min-h-[36px] min-w-[34px] sm:min-h-[40px] sm:min-w-[40px] px-2 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-bold transition-all ${
-                      language === 'hi'
-                        ? 'bg-gradient-to-r from-emerald-500 to-sky-500 text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    हिं
-                  </button>
-                </div>
-
-                {/* Dark / Light Mode Toggle with Circular Reveal */}
-                <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  type="button"
-                  onClick={handleToggleDarkMode}
-                  aria-pressed={darkMode}
-                  aria-label={darkMode ? copy.a11y.switchToLight : copy.a11y.switchToDark}
-                  className="cb-glass-subtle min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-full text-slate-700 dark:text-amber-300 hover:bg-white/80 dark:hover:bg-white/15 transition-colors"
-                >
-                  {darkMode ? (
-                    <Sun className="h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Moon className="h-4 w-4" aria-hidden="true" />
-                  )}
-                </motion.button>
-
-                {/* Mobile Edit Profile trigger */}
-                <button
-                  type="button"
-                  onClick={() => setEditingProfile(true)}
-                  aria-label={copy.controls.editProfile}
-                  className="lg:hidden cb-glass-subtle min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-full text-slate-700 dark:text-slate-200"
-                >
-                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                </button>
-
-                {/* Refresh Button with Spinning Animation */}
-                <motion.button
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.95 }}
-                  type="button"
-                  onClick={() => loadLiveAqiAndPlan(profile, language, true)}
-                  disabled={aqiLoading}
-                  aria-label={copy.controls.refreshAqi}
-                  className="min-h-[40px] min-w-[40px] sm:min-h-[44px] px-2.5 sm:px-4 rounded-full bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-[0_6px_20px_-6px_rgba(52,211,153,0.55)] disabled:opacity-60 whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 shrink-0 ${aqiLoading ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span className="hidden sm:inline">{copy.controls.refreshAqi}</span>
-                </motion.button>
-              </div>
-            </header>
-
-            {/* Main Content Viewport (max-w-[1280px], 8px spacing scale) */}
-            <main
-              id="main-content"
-              tabIndex={-1}
-              className="flex-1 min-w-0 px-3 py-5 sm:px-6 lg:px-8 lg:py-8 pb-28 lg:pb-12 focus:outline-none"
-            >
-              <div className="max-w-[1280px] mx-auto space-y-6">
-                {/* Offline Notice Banner */}
-                {isOffline && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="no-print cb-card border-amber-400/45 bg-amber-500/12 px-4 py-3 flex items-start gap-3 text-xs sm:text-sm text-amber-900 dark:text-amber-100"
-                  >
-                    <WifiOff className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <span className="font-bold">{copy.offline.bannerTitle}: </span>
-                      <span>{copy.offline.bannerBody}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Prominent Emergency / Doctor Banner (AQI > 300 or symptoms) */}
-                <EmergencyBanner
-                  aqiEmergency={Boolean(airQuality && airQuality.usAqi > 300)}
-                  symptomEmergency={symptomEmergency}
-                  aqiValue={airQuality?.usAqi}
-                  language={language}
-                  onDismissSymptom={() => setSymptomEmergency(false)}
-                />
-
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={activeTab}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.2 }}
-                  >
-                    <ErrorBoundary language={language}>
-                      <Suspense fallback={<TabLoadingFallback />}>
-                        {activeTab === 'plan' && (
-                          <PlanDashboard
-                            profile={profile}
-                            airQuality={airQuality}
-                            aqiLoading={aqiLoading}
-                            aqiError={aqiError}
-                            plan={plan}
-                            planLoading={planLoading}
-                            planError={planError}
-                            language={language}
-                            completedIds={completedToday}
-                            trackerStats={trackerStats}
-                            onToggleAction={handleToggleAction}
-                            onRefreshAqi={() => loadLiveAqiAndPlan(profile, language, true)}
-                            onRetryPlan={() => {
-                              if (airQuality) {
-                                requestPlan(profile, airQuality, language, true);
-                              } else {
-                                loadLiveAqiAndPlan(profile, language, true);
-                              }
-                            }}
-                            onOpenManualAqi={() => setManualModalOpen(true)}
-                          />
-                        )}
-
-                        {activeTab === 'impact' && (
-                          <ImpactPage
-                            profile={profile}
-                            airQuality={airQuality}
-                            aqiLoading={aqiLoading}
-                            trackerState={effectiveTrackerState}
-                            stats={trackerStats}
-                            language={language}
-                            darkMode={darkMode}
-                            onGoToTracker={() => setActiveTab('tracker')}
-                          />
-                        )}
-
-                        {activeTab === 'chat' && (
-                          <AskCleanBreath
-                            profile={profile}
-                            airQuality={airQuality}
-                            language={language}
-                            messages={chatMessages}
-                            onMessagesChange={setChatMessages}
-                            onEmergencyDetected={() => setSymptomEmergency(true)}
-                          />
-                        )}
-
-                        {activeTab === 'tracker' && (
-                          <ImpactTracker
-                            actions={allActions}
-                            trackerState={effectiveTrackerState}
-                            stats={trackerStats}
-                            language={language}
-                            onToggleAction={handleToggleAction}
-                            onGoToPlan={() => setActiveTab('plan')}
-                          />
-                        )}
-
-                        {activeTab === 'community' && (
-                          <CommunityMode
-                            profile={profile}
-                            airQuality={airQuality}
-                            language={language}
-                            communityPlan={communityPlan}
-                            onCommunityPlanChange={setCommunityPlan}
-                          />
-                        )}
-
-                        {activeTab === 'about' && (
-                          <AboutMethodologyPage
-                            language={language}
-                            onGoToPlan={() => setActiveTab('plan')}
-                            onClearData={handleClearAllData}
-                          />
-                        )}
-                      </Suspense>
-                    </ErrorBoundary>
-                  </motion.div>
-                </AnimatePresence>
-
-                {/* Persistent Honest Disclaimer & Citations Footer */}
-                <footer className="mt-8 cb-card p-4 sm:p-5 text-xs text-slate-600 dark:text-slate-300 space-y-3 leading-relaxed">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b cb-divider">
-                    <div className="flex items-center gap-2 text-slate-900 dark:text-white font-semibold">
-                      <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-sky-500 text-white shrink-0">
-                        <CleanBreathLogoMark className="h-3.5 w-3.5" />
-                      </span>
-                      <span className="font-display font-bold">{copy.brand}</span>
-                      <span aria-hidden="true" className="text-slate-400">
-                        ·
-                      </span>
-                      <span className="font-normal text-slate-600 dark:text-slate-300">
-                        {language === 'hi'
-                          ? 'अस्वीकरण और डेटा स्रोत'
-                          : 'Safety Disclaimer & Guidelines'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('about')}
-                        className="no-print min-h-[36px] inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300 hover:underline underline-offset-2"
-                      >
-                        <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{copy.nav.about}</span>
-                      </button>
-                      <a
-                        href="https://www.who.int/publications/i/item/9789240034228"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] inline-flex items-center gap-1 hover:text-emerald-700 dark:hover:text-emerald-300 underline-offset-2 hover:underline"
-                      >
-                        <span>WHO AQG 2021</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      </a>
-                      <a
-                        href="https://cpcb.nic.in/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] inline-flex items-center gap-1 hover:text-emerald-700 dark:hover:text-emerald-300 underline-offset-2 hover:underline"
-                      >
-                        <span>CPCB India</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      </a>
-                      <a
-                        href="https://open-meteo.com/en/docs/air-quality-api"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] inline-flex items-center gap-1 hover:text-emerald-700 dark:hover:text-emerald-300 underline-offset-2 hover:underline"
-                      >
-                        <span>Open-Meteo</span>
-                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                  <p>{copy.disclaimer}</p>
-                </footer>
-              </div>
-            </main>
-          </div>
+          </main>
         </div>
-
-        {/* Mobile Floating Rounded Glass Bottom Tab Bar (58px height) */}
-        <nav
-          aria-label={copy.a11y.mobileNav}
-          className="no-print lg:hidden fixed bottom-3 left-3 right-3 z-40 h-[58px] rounded-full cb-glass-strong grid grid-cols-5 items-center p-1 shadow-[0_14px_40px_-10px_rgba(2,6,23,0.45)]"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`relative h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-full transition-colors px-0.5 ${
-                  active
-                    ? 'text-white font-semibold'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="mobile-nav-pill"
-                    transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                    className="absolute inset-0.5 rounded-full bg-gradient-to-r from-emerald-500 to-sky-500 shadow-[0_6px_18px_-4px_rgba(52,211,153,0.6)]"
-                  />
-                )}
-                <Icon className="relative z-10 h-4.5 w-4.5 shrink-0" aria-hidden="true" />
-                <span className="relative z-10 text-[10px] leading-tight whitespace-nowrap truncate max-w-full">
-                  {item.mobileLabel}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Manual AQI Fallback Modal (lazy-loaded) */}
-        {manualModalOpen && (
-          <Suspense fallback={null}>
-            <ManualAqiModal
-              open={manualModalOpen}
-              initialAqi={airQuality?.usAqi}
-              language={language}
-              onClose={() => setManualModalOpen(false)}
-              onSubmit={handleManualAqiSubmit}
-            />
-          </Suspense>
-        )}
       </div>
+
+      <MobileBottomNav
+        language={language}
+        activeTab={activeTab}
+        navItems={navItems}
+        onSelectTab={setActiveTab}
+      />
+
+      {isManualModalOpen && (
+        <Suspense fallback={null}>
+          <ManualAqiModal
+            open={isManualModalOpen}
+            initialAqi={airQuality?.usAqi}
+            language={language}
+            onClose={() => setIsManualModalOpen(false)}
+            onSubmit={handleManualAqiSubmit}
+          />
+        </Suspense>
+      )}
+    </div>
   );
 }

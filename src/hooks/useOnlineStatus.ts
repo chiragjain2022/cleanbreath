@@ -1,24 +1,29 @@
+/**
+ * @fileoverview Subscribes to browser `online` and `offline` events with proper cleanup.
+ */
+
 import { useEffect, useState } from 'react';
 
 /**
- * Tracks browser online/offline connectivity and updates immediately on network transitions.
+ * Tracks browser network connectivity status in real time.
+ *
+ * @returns `true` when the browser reports an active network connection.
  */
 export function useOnlineStatus(): boolean {
-  const [isOffline, setIsOffline] = useState<boolean>(() =>
-    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
   useEffect(() => {
-    const onOffline = () => setIsOffline(true);
-    const onOnline = () => setIsOffline(false);
-
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
+    const handleOnline = (): void => setIsOnline(true);
+    const handleOffline = (): void => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
-  return isOffline;
+  return isOnline;
 }

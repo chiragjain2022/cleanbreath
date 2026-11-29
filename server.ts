@@ -1,8 +1,19 @@
 import 'dotenv/config';
+
+import { GoogleGenAI, Type } from '@google/genai';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+
+import { API_TIMEOUTS_MS } from './src/constants/index.ts';
+import {
+  callWithFallback,
+  CLEANBREATH_SYSTEM_PROMPT,
+  getAiClient,
+  mapGeminiError,
+  PRIMARY_MODEL,
+  withTimeout,
+} from './src/services/gemini/geminiClient.ts';
 import type {
   AirQualityData,
   ChatMessage,
@@ -10,13 +21,15 @@ import type {
   GroundingSource,
   Language,
   UserProfile,
-} from './src/types';
+} from './src/types/index.ts';
+import { validateServerEnv } from './src/utils/env.ts';
 import {
   cleanGroundedProse,
   extractGroundingSources,
   isQuotaExhaustedError,
   parseGroundedLocalContext,
 } from './src/utils/grounding.ts';
+import { logger } from './src/utils/logger.ts';
 import {
   ensureChatSafetyLine,
   isBlockedGeminiResponse,
@@ -26,19 +39,10 @@ import {
   sanitizeUserInput,
 } from './src/utils/planSanitizer.ts';
 
-import {
-  callWithFallback,
-  CLEANBREATH_SYSTEM_PROMPT,
-  getAiClient,
-  mapGeminiError,
-  PRIMARY_MODEL,
-  withTimeout,
-} from './src/services/geminiClient.ts';
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SEARCH_COOLDOWN_MS = 10 * 60 * 1000;
+const SEARCH_COOLDOWN_MS = API_TIMEOUTS_MS.SEARCH_COOLDOWN;
 let searchGroundingCooldownUntil = 0;
 
 const actionItemSchema = {
@@ -291,12 +295,20 @@ Return ONLY a valid JSON object (no extra commentary) with these exact keys:
   }
 }
 
-async function startServer() {
+async function startServer(): Promise<void> {
+  const envConfig = validateServerEnv(process.env);
+  if (!envConfig.hasGeminiApiKey) {
+    logger.warn(
+      'server',
+      'GEMINI_API_KEY is not configured; AI routes will return 503 until configured.'
+    );
+  }
+
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'geolocation=(self), microphone=(self), camera=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader(
@@ -470,7 +482,7 @@ REQUIREMENTS:
       res.json(normalized);
     } catch (err) {
       const mapped = mapGeminiError(err, reqLang);
-      console.error(`[/api/plan] ${mapped.code}:`, mapped.detail || mapped.message);
+      logger.error('/api/plan', mapped.code, { detail: mapped.detail || mapped.message });
       res.status(mapped.status).json({
         error: mapped.message,
         code: mapped.code,
@@ -576,7 +588,7 @@ STRICT SAFETY & PROMPT-INJECTION RULES:
       });
     } catch (err) {
       const mapped = mapGeminiError(err, reqLang);
-      console.error(`[/api/chat] ${mapped.code}:`, mapped.detail || mapped.message);
+      logger.error('/api/chat', mapped.code, { detail: mapped.detail || mapped.message });
       res.status(mapped.status).json({
         error: mapped.message,
         code: mapped.code,
@@ -686,7 +698,7 @@ Rules:
       res.json(normalized);
     } catch (err) {
       const mapped = mapGeminiError(err, reqLang);
-      console.error(`[/api/community] ${mapped.code}:`, mapped.detail || mapped.message);
+      logger.error('/api/community', mapped.code, { detail: mapped.detail || mapped.message });
       res.status(mapped.status).json({
         error: mapped.message,
         code: mapped.code,
@@ -694,21 +706,22 @@ Rules:
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    const disableHmr = process.env.DISABLE_HMR === 'true';
+  if (envConfig.nodeEnv !== 'production') {
     const viteReady = import('vite').then(({ createServer: createViteServer }) =>
       createViteServer({
         server: {
           middlewareMode: true,
           allowedHosts: true,
-          ...(disableHmr ? { hmr: false, ws: false, watch: null } : {}),
+          ...(envConfig.isHmrDisabled ? { hmr: false, ws: false, watch: null } : {}),
         },
         appType: 'spa',
       })
     );
 
     viteReady.catch((err) => {
-      console.error('[CleanBreath] Failed to initialize Vite dev middleware:', err);
+      logger.error('server', 'Failed to initialize Vite dev middleware', {
+        reason: err instanceof Error ? err.message : String(err),
+      });
     });
 
     app.use((req, res, next) => {
@@ -735,16 +748,17 @@ Rules:
   };
 
   const cliPort = Number(getCliFlag('--port'));
-  const PORT =
-    Number.isFinite(cliPort) && cliPort > 0 ? cliPort : Number(process.env.PORT) || 3000;
+  const PORT = Number.isFinite(cliPort) && cliPort > 0 ? cliPort : envConfig.port;
   const HOST = getCliFlag('--host') || '0.0.0.0';
 
   app.listen(PORT, HOST, () => {
-    console.log(`CleanBreath server listening on http://localhost:${PORT}`);
+    logger.info('server', `CleanBreath server listening on http://localhost:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('[CleanBreath] Fatal server startup error:', err);
+  logger.error('server', 'Fatal server startup error', {
+    reason: err instanceof Error ? err.message : String(err),
+  });
   process.exit(1);
 });

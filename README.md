@@ -10,19 +10,19 @@ CleanBreath is designed around six core requirements for helping households and 
 
 | # | Requirement | How CleanBreath Addresses It |
 | --- | --- | --- |
-| 1 | **Real-time hyperlocal air quality awareness** | Live AQI, PM2.5, PM10, temperature, humidity, wind, and 24-hour forecasts from Open-Meteo, with city search, GPS support, graceful permission-denied fallback, and manual AQI entry (`src/services/api.ts`, `src/components/AqiGauge.tsx`, `src/components/ManualAqiModal.tsx`). |
-| 2 | **Personalised household guidance** | 6-step onboarding wizard captures location, household members (children, seniors, adults, asthma/respiratory sensitivities), home setup (purifiers, AC, cooking fuel, ventilation), commute, and habits (`src/components/OnboardingWizard.tsx`, `src/utils/profileValidation.ts`). |
-| 3 | **Actionable, transparent recommendations** | Every AI-generated card explicitly surfaces **what to do**, **"Why this works"**, and **"Your impact"** across Daily Routine, Indoor Hacks, Sustainable Swaps, and Member-Specific Advice (`src/components/ActionCard.tsx`, `src/components/PlanDashboard.tsx`). |
-| 4 | **Severe pollution safety & emergency response** | Automatic emergency alert banner at `AQI > 300` or when respiratory warning signs are mentioned in chat, grounded Q&A with medical safety boundaries and prompt-injection protection (`src/components/EmergencyBanner.tsx`, `src/components/AskCleanBreath.tsx`). |
-| 5 | **Measurable habit tracking & community impact** | Daily action tracker with streak/score persistence (`localStorage`), exposure-source breakdown, with-vs-without plan comparison, "If 100 families did this" CO₂ & PM2.5 collective counter, and shareable neighbourhood / school / RWA community briefs (`src/components/ImpactTracker.tsx`, `src/components/ImpactPage.tsx`, `src/components/CommunityMode.tsx`). |
-| 6 | **Inclusive, resilient, bilingual experience** | Full English / Hindi switching, Dark / Light themes, WCAG 2.2 AA accessibility (High-Contrast Mode, Large Text toggle, screen-reader data tables for gauges & charts, keyboard focus traps), offline/retry resilience, and WHO / India CPCB methodology transparency (`src/components/AboutMethodology.tsx`). |
+| 1 | **Real-time hyperlocal air quality awareness** | Live AQI, PM2.5, PM10, NO₂, O₃, and 24-hour forecasts from Open-Meteo, with city search, GPS support, graceful permission-denied fallback, and manual AQI entry (`src/services/airQuality/`, `src/components/features/plan/AqiGauge.tsx`, `src/components/features/plan/ManualAqiModal.tsx`). |
+| 2 | **Personalised household guidance** | 6-step onboarding wizard captures location, household members (infants, children, teens, adults, seniors, asthma/respiratory sensitivities), home setup (purifiers, cooking fuel, heating, home type), and commute (`src/components/features/onboarding/OnboardingWizard.tsx`, `src/utils/profileValidation.ts`). |
+| 3 | **Actionable, transparent recommendations** | Every AI-generated card explicitly surfaces **what to do**, **"Why this works"**, and **"Your impact"** across Daily Routine, Indoor Hacks, Sustainable Swaps, and Member-Specific Advice (`src/components/features/plan/ActionCard.tsx`, `src/components/features/plan/PlanDashboard.tsx`). |
+| 4 | **Severe pollution safety & emergency response** | Automatic emergency alert banner at `AQI > 300` or when respiratory warning signs are mentioned in chat, grounded Q&A with medical safety boundaries and prompt-injection protection (`src/components/features/plan/EmergencyBanner.tsx`, `src/components/features/chat/AskCleanBreath.tsx`). |
+| 5 | **Measurable habit tracking & community impact** | Daily action tracker with streak/score persistence (`localStorage`), exposure-source breakdown, with-vs-without plan comparison, "If 100 families did this" CO₂ & PM2.5 collective counter, and shareable neighbourhood / school / RWA community briefs (`src/components/features/impact/`, `src/components/features/community/`). |
+| 6 | **Inclusive, resilient, bilingual experience** | Full English / Hindi switching with automatic `<html lang>` sync, Dark / Light themes, WCAG 2.2 AA accessibility (High-Contrast Mode, Large Text toggle, screen-reader data tables for every gauge & chart, `aria-describedby` + `role="alert"` form errors, keyboard focus traps), offline/retry resilience, and WHO / India CPCB methodology transparency (`src/components/features/about/`). |
 
 ---
 
 ## Features
 
 - **Cinematic Welcome & Guided Onboarding**: Animated atmosphere reacting to live AQI, 6-step household setup with validation, back/next persistence, and profile editing at any time.
-- **Live Air Quality Dashboard**: Animated semi-circular AQI gauge, mini pollutant/weather stat tiles with sparklines, 24-hour forecast strip highlighting the **Best outdoor window**, and data-source/timestamp provenance.
+- **Live Air Quality Dashboard**: Animated semi-circular AQI gauge, mini pollutant stat tiles, 24-hour forecast strip highlighting the **Best outdoor window**, and data-source/timestamp provenance.
 - **Structured AI Action Plan**: Bento-grid cards grouped by Daily Routine, Indoor Hacks, Sustainable Swaps, and Member Advice — each with explicit `"Why this works"` and `"Your impact"` labels, completion toggle, and one-click copy/export.
 - **Grounded Follow-up Chat ("Ask CleanBreath")**: Context-aware Q&A tied to the household profile and current AQI, with safety guardrails and non-diagnostic health disclaimers.
 - **Impact Analytics & Daily Tracker**: Recharts visualizations (exposure sources donut, with/without plan comparison bar chart, weekly score trend line), transparent calculation methodology, and a 100-family community scaling estimate.
@@ -33,56 +33,69 @@ CleanBreath is designed around six core requirements for helping households and 
 
 ## Architecture
 
+### Data Flow
+
 ```text
-+-------------------------------------------------------------------+
-|                     Browser (React 19 + Vite SPA)                 |
-|  - OnboardingWizard, PlanDashboard, AqiGauge, ActionCard          |
-|  - ImpactTracker, ImpactPage (Recharts), CommunityMode, Chat      |
-|  - i18n (EN/HI), AccessibilityPrefs (High Contrast / Text Size)   |
-|  - localStorage cache & profile persistence                       |
-+--------------------------+-----------------------+----------------+
++----------------------------------------------------------------------+
+|                      Browser (React 19 + Vite SPA)                   |
+|  CleanBreathProvider (Context: language, <html lang>, theme, a11y)   |
+|  Hooks: useAirQualityAndPlan, useTrackerState, useLocalStorage,      |
+|         useAsync, useDebounce, useOnlineStatus, useAccessibilityPrefs|
+|  Lazy Feature Pages wrapped in per-tab <ErrorBoundary> + <Suspense>  |
++--------------------------+-----------------------+-------------------+
                            |                       |
               HTTPS JSON   |                       | HTTPS GET
-            (/api/plan,    |                       | (AQI, Weather,
-             /api/chat,    |                       |  Geocoding)
-             /api/community)|                      v
-                           v          +-----------------------------+
-+----------------------------------+  |     Open-Meteo Public APIs  |
-|   Express Server (server.ts)     |  |  - air-quality-api          |
-|  - Security headers & CSP        |  |  - api.open-meteo.com       |
-|  - Request size & input guards   |  |  - geocoding-api            |
-|  - Prompt-injection sanitization |  +-----------------------------+
-|  - Schema validation & fallbacks |
-|  - GEMINI_API_KEY (server-only)  |
+             (/api/plan,   |                       | (AQI, Geocoding,
+              /api/chat,   |                       |  Reverse Lookup)
+              /api/community)                      v
+                           v          +--------------------------------+
++----------------------------------+  | Open-Meteo & Nominatim APIs    |
+|   Express Server (server.ts)     |  | - air-quality-api (Zod-checked)|
+| - validateServerEnv() at startup |  | - geocoding-api (item-checked) |
+| - Security headers + CSP + HSTS  |  | - nominatim reverse lookup     |
+| - Request size & input guards    |  +--------------------------------+
+| - Prompt-injection sanitization  |
+| - Zod + sanitizer normalization  |
+| - GEMINI_API_KEY (server-only)   |
 +----------------+-----------------+
                  |
-                 | @google/genai SDK (server-side only)
+                 | @google/genai SDK (server-side only via geminiClient.ts)
                  v
 +----------------------------------+
 |        Google Gemini API         |
-|  - Structured JSON plan output   |
-|  - Grounded bilingual Q&A        |
-|  - Community brief generation    |
+| - Structured JSON plan output    |
+| - Grounded bilingual Q&A         |
+| - Community brief generation     |
 +----------------------------------+
 ```
 
-### Project Structure
+### Folder Map
 
 ```text
-├── .github/workflows/ci.yml   # Automated CI: install, lint, typecheck, test, build
-├── server.ts                  # Express server, security headers/CSP, /api/* Gemini proxy
+├── .github/workflows/ci.yml           # CI: install, lint, typecheck, test:coverage, audit, build
+├── .husky/pre-commit                  # Pre-commit hook invoking lint-staged
+├── server.ts                          # Express API proxy, startup env validation, security headers
+├── index.html                         # Strict CSP + Referrer-Policy meta tags & font loading
 ├── src/
-│   ├── constants/             # AQI thresholds, palettes, limits, API URLs
-│   ├── types/                 # Shared strict TypeScript interfaces (zero `any`)
-│   ├── i18n/                  # English (en.json) & Hindi (hi.json) message catalogs
-│   ├── utils/                 # Pure, unit-tested logic (AQI, impact, grounding, validation, cache, sanitizer)
-│   ├── services/              # Open-Meteo & backend API client + Gemini service
-│   ├── hooks/                 # Custom hooks (localStorage, online status, accessibility prefs)
-│   ├── components/            # Modular UI components, ErrorBoundary & __tests__/
-│   └── test/                  # Vitest + RTL + jest-axe test setup
-├── SECURITY.md                # Security policy, threat model & responsible disclosure
-├── CONTRIBUTING.md            # Development workflow & quality gates
-└── LICENSE                    # MIT License
+│   ├── constants/                     # UPPER_SNAKE_CASE thresholds, timeouts, URLs, storage keys
+│   ├── types/                         # Strict TS interfaces + discriminated union AsyncState<T>
+│   ├── i18n/                          # English (en.json), Hindi (hi.json), getCopy() & translate()
+│   ├── context/                       # CleanBreathContext provider & safe useCleanBreath() hook
+│   ├── hooks/                         # Side-effect & data hooks (AQI/plan, tracker, async, debounce, storage)
+│   ├── services/
+│   │   ├── httpClient.ts              # Timeout + AbortSignal fetch wrapper & safe JSON parser
+│   │   ├── airQuality/                # Open-Meteo AQI/geocoding & Nominatim reverse lookup
+│   │   └── gemini/                    # Browser proxy service (geminiApiService) & server SDK client
+│   ├── utils/                         # Pure logic: AQI, impact, grounding, schemas (Zod), errors, logger, cn, cache
+│   ├── components/
+│   │   ├── ui/                        # Reusable primitives: Card, Pill, SectionHeader, IconBadge, Skeleton, EmptyState, ErrorState, ErrorBoundary, Toast
+│   │   ├── layout/                    # AppSidebar, AppHeader, AppFooter, MobileBottomNav, AtmosphereBackground
+│   │   └── features/                  # Feature modules: onboarding/, plan/, impact/, chat/, community/, about/
+│   └── tests/                         # Vitest + RTL + jest-axe suites mirroring utils/, hooks/, services/, context/, components/, integration/
+├── SECURITY.md                        # Security policy, threat model & responsible disclosure
+├── CONTRIBUTING.md                    # Development workflow, conventions & quality gates
+├── CHANGELOG.md                       # Release & refactoring history
+└── LICENSE                            # MIT License
 ```
 
 ---
@@ -91,12 +104,23 @@ CleanBreath is designed around six core requirements for helping households and 
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript 6 (strict), Vite 8, Tailwind CSS 4 |
+| Frontend | React 19, TypeScript 6 (`strict: true`), Vite 8, Tailwind CSS 4 |
+| Validation & Safety | Zod 4 runtime schemas, custom error hierarchy (`AppError`, `ApiError`, `ValidationError`, `NetworkError`, `RequestAbortError`) |
 | Charts & Motion | Recharts 3, Motion (`motion/react`), Lucide React |
 | Backend Proxy | Node.js 22, Express 4, `@google/genai` SDK |
-| Air Quality Data | Open-Meteo Air Quality, Weather & Geocoding HTTPS APIs |
+| Air Quality Data | Open-Meteo Air Quality & Geocoding HTTPS APIs, OpenStreetMap Nominatim |
 | Testing & A11y | Vitest 5, React Testing Library, jsdom, `@vitest/coverage-v8`, `jest-axe` |
-| Code Quality | ESLint 10 (`typescript-eslint`, `react-hooks`, `jsx-a11y`), Prettier 3 |
+| Code Quality | ESLint 10 (`typescript-eslint`, `react`, `react-hooks`, `jsx-a11y`, `simple-import-sort`), Prettier 3, Husky + `lint-staged` |
+
+---
+
+## Coding Conventions
+
+- **Imports & Path Aliases**: Frontend modules import via `@/` aliases (`@/components/ui`, `@/hooks`, `@/services`, `@/utils`, `@/types`, `@/constants`, `@/context`, `@/i18n`), automatically ordered by `eslint-plugin-simple-import-sort`. Server-reachable modules retain explicit relative `.ts` extensions so `node server.ts` runs natively under Node 22 strip-types.
+- **Naming**: Components in `PascalCase`, hooks as `useXxx`, constants in `UPPER_SNAKE_CASE`, booleans as `isXxx`/`hasXxx`, descriptive identifiers (no single-letter or vague names).
+- **Separation of Concerns**: Feature UI components stay focused on rendering; network I/O, caching, abort lifecycles, and validation live in `src/services/`, `src/hooks/`, and `src/utils/`.
+- **Error Handling & Logging**: All failures flow through typed custom errors and `formatFriendlyApiError`, logged via the secret-redacting `logger` utility (`no-console` is enforced everywhere else). Every major tab is wrapped in `<ErrorBoundary>`.
+- **Type Safety**: `strict: true`, `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`, zero `any`, zero non-null `!` assertions (`@typescript-eslint/no-non-null-assertion: error`), and `react/no-array-index-key: error`.
 
 ---
 
@@ -118,8 +142,8 @@ cp .env.example .env
 | Variable | Required | Description |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | Yes (for AI routes) | Server-side Gemini API key. Never exposed to the browser bundle. |
-| `APP_URL` | Optional | Public URL where the app is hosted. |
-| `PORT` | Optional | Server port (defaults to `3000`). |
+| `APP_URL` | Optional | Public HTTPS/HTTP origin where the app is hosted. |
+| `PORT` | Optional | Server port (`1..65535`, defaults to `3000`). Validated at startup by `validateServerEnv()`. |
 
 > If `GEMINI_API_KEY` is missing or rate-limited (`429`), the server returns a clear, friendly error state with retry support and never leaks secrets or crashes the UI.
 
@@ -150,39 +174,46 @@ npm run start
 | `npm run start` | Serves the built app and `/api/*` routes in production (`node server.ts`) |
 | `npm run typecheck` | Runs strict TypeScript checking (`tsc --noEmit`) |
 | `npm run lint` | Runs ESLint across the codebase with `--max-warnings=0` |
+| `npm run lint:fix` | Auto-fixes ESLint issues (including import sorting) |
 | `npm run format` / `npm run format:check` | Formats or verifies formatting with Prettier |
 | `npm run test` | Runs the full Vitest unit, component, a11y, and integration suite |
 | `npm run test:watch` | Runs Vitest in interactive watch mode |
-| `npm run test:coverage` | Runs all tests with V8 coverage and enforces configured thresholds |
+| `npm run test:coverage` | Runs all tests with V8 coverage enforcing >= **90%** thresholds |
+| `npm run validate` | Runs the full quality gate: `lint && typecheck && test:coverage && build` |
 
 ---
 
-## Testing & Coverage
+## Testing Approach & Coverage
 
-CleanBreath includes **18 test files** and **68 automated tests** covering pure domain utilities (edge cases for AQI `0`, band boundaries `50/51`, `500+`, `null`/`NaN`, empty profiles, malformed JSON, storage errors), custom hooks, mocked Open-Meteo `fetch` and mocked `@google/genai` SDK paths (success, failure, timeout, HTTP `429`), UI components, `jest-axe` accessibility audits, and a full onboarding-to-plan integration flow.
+CleanBreath follows a testing pyramid enforced at **90%** across all four V8 metrics (`vitest.config.ts`):
+
+1. **Unit Tests (`src/tests/utils/`)**: Pure domain logic (AQI band boundaries `0`, `50/51`, `500+`, `NaN`; exposure/CO₂ math; profile validation; Zod schemas; error hierarchy; secret-redacting logger; startup env validation; i18n lookup + English fallback; TTL cache + quota failures).
+2. **Hook & Context Tests (`src/tests/hooks/`, `src/tests/context/`)**: `useAirQualityAndPlan` (cache hits, offline stale fallback, superseding `AbortController` cancellation, manual AQI), `useTrackerState`, `useAsync`, `useDebounce`, `useLocalStorage`, `useOnlineStatus`, `useAccessibilityPrefs`, and `CleanBreathContext` (`<html lang>` sync & outside-provider error guard).
+3. **Service Tests (`src/tests/services/`)**: Mocked `fetch` and mocked `@google/genai` SDK testing success, HTTP `429`/`500`, Zod validation failures, deadline timeouts, and mid-flight `AbortSignal` cancellations.
+4. **Component & Accessibility Tests (`src/tests/components/`)**: Onboarding wizard navigation/validation, `AqiGauge`, `ActionCard`, `ImpactTracker`, `ManualAqiModal` (focus trap, `aria-describedby` + `role="alert"`), `EmergencyBanner`, `ErrorBoundary` (EN/HI recovery), reusable UI primitives (`Card`, `Pill`, `SectionHeader`, `Skeleton`, `EmptyState`, `ErrorState`), and `jest-axe` automated accessibility checks across loading, error, empty, and modal-open states.
+5. **Integration Tests (`src/tests/integration/`)**: End-to-end landing -> onboarding -> mocked AQI/Gemini API -> severe AQI banner -> bilingual switch -> error retry flow.
 
 ### Latest Verified Coverage Summary (`npm run test:coverage`)
 
 | Metric | Measured | Enforced Threshold (`vitest.config.ts`) |
 | --- | --- | --- |
-| **Statements** | **92.60%** | >= 85% |
-| **Branches** | **81.48%** | >= 78% |
-| **Functions** | **93.02%** | >= 85% |
-| **Lines** | **94.80%** | >= 85% |
+| **Statements** | **97.53%** | >= 90% |
+| **Branches** | **90.14%** | >= 90% |
+| **Functions** | **100.00%** | >= 90% |
+| **Lines** | **98.33%** | >= 90% |
 
-- **Test Files**: 18 passed (18 total)
-- **Tests**: 68 passed (68 total)
-- **CI Pipeline**: `.github/workflows/ci.yml` automatically runs `install`, `lint`, `typecheck`, `test:coverage`, and `build` on every push and pull request.
+- **Test Files**: 22 passed (22 total)
+- **Tests**: 96 passed (96 total)
+- **CI Pipeline**: `.github/workflows/ci.yml` automatically runs `install`, `lint`, `typecheck`, `test:coverage`, `npm audit --audit-level=high`, and `build` on every push and pull request.
 
 ---
 
 ## Accessibility (WCAG 2.2 AA)
 
-- **High-Contrast Mode & Text Scaling**: Dedicated header controls let users switch to high-contrast surfaces/borders and larger text sizes, persisted in `localStorage`.
-- **Keyboard & Focus Management**: Skip-to-main-content link, visible `:focus-visible` outlines, modal focus trapping, and `Escape` dismissal (`ManualAqiModal`).
-- **Non-Colour & Screen-Reader Support**: Severity levels combine colour, icons, and text badges; the AQI gauge and forecast/impact charts include accessible text summaries and screen-reader data tables.
-- **Semantic Structure & Live Regions**: Single `<h1>` per view, ordered headings, semantic landmarks (`header`, `nav`, `main`, `footer`), `aria-live` announcements for async updates, and `prefers-reduced-motion` support.
-- **Automated Audits**: Component tests run `jest-axe` assertions to prevent accessibility regressions.
+- **High-Contrast Mode, Text Scaling & `<html lang>` Sync**: Dedicated header controls switch contrast and text scaling, and switching English/Hindi updates `<html lang="en|hi">` automatically.
+- **Keyboard, Focus & Form Error Announcements**: Skip-to-main-content link, visible `:focus-visible` outlines, modal focus trapping + `Escape` dismissal, and `aria-invalid` + `aria-describedby` + `role="alert"` on form validation errors.
+- **Non-Colour & Screen-Reader Data Tables**: Severity levels combine colour, icons, and text badges; the AQI gauge, 24-hour forecast strip, and all impact charts provide screen-reader `<table>` equivalents.
+- **Automated Audits**: Component tests run `jest-axe` assertions across normal, loading, empty, error, and modal states.
 
 ---
 
@@ -190,10 +221,10 @@ CleanBreath includes **18 test files** and **68 automated tests** covering pure 
 
 See [SECURITY.md](./SECURITY.md) for the full security policy. Key safeguards include:
 
-- **Server-Side Secret Isolation**: `GEMINI_API_KEY` is read exclusively in `server.ts` and never bundled into client code or logged.
-- **HTTP Security Headers & CSP**: Express sets `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` (in production).
-- **Input & Output Validation**: Request payload size limits, strict field length bounds, prompt-injection pattern sanitization, structured JSON validation/sanitization before rendering, and zero use of `dangerouslySetInnerHTML`, `eval`, or unsafe HTML injection.
-- **Safe External Links & Dependencies**: All external references use HTTPS and `rel="noopener noreferrer"`; dependencies are pinned in `package.json`.
+- **Server-Side Secret Isolation & Startup Env Validation**: `GEMINI_API_KEY` is read exclusively in `server.ts`, validated at startup via `validateServerEnv()`, never bundled into client code, and redacted by `logger`.
+- **Strict CSP & Referrer Policy**: Both `index.html` meta tags and Express HTTP headers enforce a strict `Content-Security-Policy`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Permissions-Policy`, and `Strict-Transport-Security` (production).
+- **Runtime Schema & Prompt Guardrails**: Zod schemas validate external API payloads, `planSanitizer` normalizes Gemini output, prompt-injection patterns are neutralized server-side, and zero unsafe HTML sinks (`dangerouslySetInnerHTML`, `eval`) are used.
+- **Dependency Auditing**: CI executes `npm audit --audit-level=high` on every pull request.
 
 ---
 
@@ -206,7 +237,8 @@ See [SECURITY.md](./SECURITY.md) for the full security policy. Key safeguards in
 
 ---
 
-## Contributing & License
+## Contributing, Changelog & License
 
 - Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
+- See [CHANGELOG.md](./CHANGELOG.md) for release notes and architectural refactors.
 - Licensed under the [MIT License](./LICENSE).

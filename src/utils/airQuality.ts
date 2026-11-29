@@ -1,3 +1,10 @@
+import {
+  AQI_COLORS,
+  AQI_THRESHOLDS,
+  DEFAULT_LOCATION,
+  DEMO_PROFILE,
+  PRESET_CITIES,
+} from '../constants/index.ts';
 import type {
   ActionItem,
   AirQualityData,
@@ -7,14 +14,6 @@ import type {
   RiskLevel,
   UserProfile,
 } from '../types';
-
-import {
-  AQI_COLORS,
-  AQI_THRESHOLDS,
-  DEFAULT_LOCATION,
-  DEMO_PROFILE,
-  PRESET_CITIES,
-} from '../constants/index.ts';
 
 export { AQI_COLORS, AQI_THRESHOLDS, DEFAULT_LOCATION, DEMO_PROFILE, PRESET_CITIES };
 

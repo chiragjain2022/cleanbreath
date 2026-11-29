@@ -1,0 +1,1 @@
+export { AboutMethodologyPage } from './AboutMethodologyPage';

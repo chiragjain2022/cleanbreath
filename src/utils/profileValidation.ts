@@ -1,5 +1,5 @@
-import type { HouseholdProfile, Language, LocationProfile, UserProfile } from '../types';
 import { INPUT_LIMITS } from '../constants';
+import type { HouseholdProfile, Language, LocationProfile, UserProfile } from '../types';
 
 export interface ProfileValidationResult {
   valid: boolean;
